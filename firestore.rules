@@ -1,0 +1,247 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 1. Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // 2. Entity Validation Blueprints
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll(['ownerId', 'theme', 'shortcuts', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'theme', 'shortcuts', 'defaultMeasureUnit', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.theme is string
+        && data.theme.size() <= 10
+        && (data.theme == 'dark' || data.theme == 'light')
+        && data.shortcuts is map
+        && data.shortcuts.keys().size() <= 40
+        && (
+          !data.keys().hasAny(['defaultMeasureUnit']) || (
+            data.defaultMeasureUnit is string
+            && data.defaultMeasureUnit.size() >= 1 && data.defaultMeasureUnit.size() <= 4
+            && (data.defaultMeasureUnit == 'm' || data.defaultMeasureUnit == 'cm' || data.defaultMeasureUnit == 'mm')
+          )
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDim(dim) {
+      return dim is map
+        && dim.keys().hasAll(['x', 'y', 'z'])
+        && dim.keys().hasOnly(['x', 'y', 'z'])
+        && (dim.x is int || dim.x is float) && dim.x >= 0.1 && dim.x <= 100
+        && (dim.y is int || dim.y is float) && dim.y >= 0.1 && dim.y <= 100
+        && (dim.z is int || dim.z is float) && dim.z >= 0.1 && dim.z <= 100;
+    }
+
+    function isValidCloudScene(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'version', 'dim', 'colDef',
+          'grupos', 'objs', 'mediciones', 'objectCount',
+          'measureCount', 'hasAssets', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'version', 'mode', 'orientation', 'activeSheetIndex', 'sheets',
+          'dim', 'colDef', 'grupos', 'objs', 'mediciones', 'notas', 'keyframes', 'objectCount',
+          'measureCount', 'hasAssets', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1 && data.name.size() <= 120
+        && data.version is int && data.version == 2
+        && (!data.keys().hasAny(['mode']) || (data.mode is string && (data.mode == '3d' || data.mode == '2d')))
+        && (!data.keys().hasAny(['orientation']) || (data.orientation is string && (data.orientation == 'portrait' || data.orientation == 'landscape')))
+        && (!data.keys().hasAny(['activeSheetIndex']) || (data.activeSheetIndex is int && data.activeSheetIndex >= 0 && data.activeSheetIndex <= 30))
+        && (
+          !data.keys().hasAny(['sheets']) || (
+            data.sheets is list
+            && data.sheets.size() <= 30
+            && (data.sheets.size() == 0 || data.sheets[0] is map)
+          )
+        )
+        && isValidDim(data.dim)
+        && data.colDef is bool
+        && data.grupos is list && data.grupos.size() <= 200
+        && (data.grupos.size() == 0 || data.grupos[0] is map)
+        && data.objs is list && data.objs.size() <= 500
+        && (data.objs.size() == 0 || data.objs[0] is map)
+        && data.mediciones is list && data.mediciones.size() <= 200
+        && (data.mediciones.size() == 0 || data.mediciones[0] is map)
+        && (
+          !data.keys().hasAny(['notas']) || (
+            data.notas is list
+            && data.notas.size() <= 200
+            && (data.notas.size() == 0 || data.notas[0] is map)
+          )
+        )
+        && (
+          !data.keys().hasAny(['keyframes']) || (
+            data.keyframes is list
+            && data.keyframes.size() <= 12
+            && (data.keyframes.size() == 0 || data.keyframes[0] is map)
+          )
+        )
+        && data.objectCount is int && data.objectCount >= 0 && data.objectCount <= 500
+        && data.measureCount is int && data.measureCount >= 0 && data.measureCount <= 200
+        && data.hasAssets is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCloudSceneAsset(data, userId, sceneId) {
+      return data.keys().hasAll(['ownerId', 'sceneId', 'assetKey', 'kind', 'payload', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'sceneId', 'assetKey', 'kind', 'payload', 'createdAt', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.sceneId is string
+        && data.sceneId.size() >= 1 && data.sceneId.size() <= 128
+        && data.sceneId == sceneId
+        && data.assetKey is string
+        && data.assetKey.size() >= 1 && data.assetKey.size() <= 64
+        && data.kind is string
+        && data.kind.size() <= 10
+        && (data.kind == 'image' || data.kind == 'mesh')
+        && data.payload is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 3. Collection Rules
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['shortcuts', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['defaultMeasureUnit', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'shortcuts', 'defaultMeasureUnit', 'updatedAt'])
+        );
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Scenes subcollection
+      match /scenes/{sceneId} {
+        allow get: if isValidId(userId) && isValidId(sceneId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId) && isValidId(sceneId)
+          && isValidCloudScene(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            exists(/databases/$(database)/documents/users/$(userId)) ||
+            existsAfter(/databases/$(database)/documents/users/$(userId))
+          );
+
+        allow update: if isOwner(userId)
+          && isValidId(userId) && isValidId(sceneId)
+          && isValidCloudScene(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'version', 'mode', 'orientation', 'activeSheetIndex', 'sheets',
+            'dim', 'colDef', 'grupos', 'objs',
+            'mediciones', 'notas', 'keyframes', 'objectCount', 'measureCount', 'hasAssets', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(sceneId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+
+        // Scene assets subcollection
+        match /assets/{assetId} {
+          allow get: if isValidId(userId) && isValidId(sceneId) && isValidId(assetId)
+            && isOwner(userId)
+            && resource.data.ownerId == request.auth.uid
+            && exists(/databases/$(database)/documents/users/$(userId)/scenes/$(sceneId));
+
+          allow list: if isValidId(userId) && isValidId(sceneId)
+            && isOwner(userId)
+            && resource.data.ownerId == request.auth.uid;
+
+          allow create: if isOwner(userId)
+            && isValidId(userId) && isValidId(sceneId) && isValidId(assetId)
+            && isValidCloudSceneAsset(incoming(), userId, sceneId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && (
+              exists(/databases/$(database)/documents/users/$(userId)/scenes/$(sceneId)) ||
+              existsAfter(/databases/$(database)/documents/users/$(userId)/scenes/$(sceneId))
+            );
+
+          allow update: if isOwner(userId)
+            && isValidId(userId) && isValidId(sceneId) && isValidId(assetId)
+            && isValidCloudSceneAsset(incoming(), userId, sceneId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().sceneId == existing().sceneId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/scenes/$(sceneId))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['assetKey', 'kind', 'payload', 'updatedAt']);
+
+          allow delete: if isValidId(userId) && isValidId(sceneId) && isValidId(assetId)
+            && isOwner(userId)
+            && existing().ownerId == request.auth.uid;
+        }
+      }
+    }
+  }
+}

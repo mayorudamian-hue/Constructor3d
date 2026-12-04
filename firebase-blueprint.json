@@ -1,0 +1,228 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Preferencias de espacio de trabajo, tema visual y atajos de teclado personalizados sincronizados por usuario.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID del propietario autenticado.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "theme": {
+          "type": "string",
+          "description": "Modo de apariencia de la interfaz.",
+          "enum": ["dark", "light"],
+          "maxLength": 10
+        },
+        "shortcuts": {
+          "type": "object",
+          "description": "Mapa de acciones a combinaciones de teclas personalizadas."
+        },
+        "defaultMeasureUnit": {
+          "type": "string",
+          "description": "Unidad de medida por defecto para nuevos proyectos.",
+          "enum": ["m", "cm", "mm"],
+          "maxLength": 4
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación del servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de última actualización del servidor."
+        }
+      },
+      "required": ["ownerId", "theme", "shortcuts", "createdAt", "updatedAt"]
+    },
+    "CloudScene": {
+      "title": "CloudScene",
+      "description": "Escena 3D de matemática sincronizada en la nube (dimensiones, objetos, grupos y mediciones).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID del propietario de la escena.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Nombre legible de la escena.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "version": {
+          "type": "number",
+          "description": "Versión del formato de escena (2)."
+        },
+        "mode": {
+          "type": "string",
+          "description": "Modo de espacio de trabajo ('3d' o '2d').",
+          "enum": ["3d", "2d"]
+        },
+        "orientation": {
+          "type": "string",
+          "description": "Orientación de hoja A4 activa en modo 2D.",
+          "enum": ["portrait", "landscape"]
+        },
+        "activeSheetIndex": {
+          "type": "number",
+          "description": "Índice de la hoja A4 activa."
+        },
+        "sheets": {
+          "type": "array",
+          "description": "Lista de hojas de trabajo 2D A4 cuando la escena está en modo 2D."
+        },
+        "dim": {
+          "type": "object",
+          "description": "Dimensiones del espacio de trabajo { x, y, z } en metros."
+        },
+        "colDef": {
+          "type": "boolean",
+          "description": "Colisión por defecto para nuevos objetos."
+        },
+        "grupos": {
+          "type": "array",
+          "description": "Lista de grupos de objetos."
+        },
+        "objs": {
+          "type": "array",
+          "description": "Lista de objetos 3D y figuras planas (incluyendo propiedades visuales de material: opacity, shininess y specularColor)."
+        },
+        "mediciones": {
+          "type": "array",
+          "description": "Lista de segmentos de medición guardados."
+        },
+        "notas": {
+          "type": "array",
+          "description": "Lista de notas adhesivas 3D vinculadas a objetos de la escena."
+        },
+        "keyframes": {
+          "type": "array",
+          "description": "Lista de puntos de vista (keyframes de cámara) para presentaciones animadas."
+        },
+        "objectCount": {
+          "type": "number",
+          "description": "Cantidad de objetos en la escena."
+        },
+        "measureCount": {
+          "type": "number",
+          "description": "Cantidad de mediciones en la escena."
+        },
+        "hasAssets": {
+          "type": "boolean",
+          "description": "Indica si existen recursos binarios o mallas asociados en la subcolección assets."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación del servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de actualización del servidor."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "version",
+        "dim",
+        "colDef",
+        "grupos",
+        "objs",
+        "mediciones",
+        "objectCount",
+        "measureCount",
+        "hasAssets",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudSceneAsset": {
+      "title": "CloudSceneAsset",
+      "description": "Recurso auxiliar (imagen recortable o malla OBJ/MTL) asociado a una escena en la nube.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID del propietario.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sceneId": {
+          "type": "string",
+          "description": "Identificador de la escena padre.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assetKey": {
+          "type": "string",
+          "description": "Clave interna del recurso dentro de la escena.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "kind": {
+          "type": "string",
+          "description": "Tipo de recurso.",
+          "enum": ["image", "mesh"],
+          "maxLength": 10
+        },
+        "payload": {
+          "type": "object",
+          "description": "Contenido estructurado del recurso."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de creación del servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Marca temporal de actualización del servidor."
+        }
+      },
+      "required": [
+        "ownerId",
+        "sceneId",
+        "assetKey",
+        "kind",
+        "payload",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserWorkspace"
+      },
+      "description": "Documento raíz de preferencias y atajos del usuario autenticado."
+    },
+    "/users/{userId}/scenes/{sceneId}": {
+      "schema": {
+        "$ref": "#/entities/CloudScene"
+      },
+      "description": "Escenas 3D guardadas en la nube por el usuario."
+    },
+    "/users/{userId}/scenes/{sceneId}/assets/{assetId}": {
+      "schema": {
+        "$ref": "#/entities/CloudSceneAsset"
+      },
+      "description": "Imágenes y modelos OBJ asociados a una escena específica."
+    }
+  }
+}

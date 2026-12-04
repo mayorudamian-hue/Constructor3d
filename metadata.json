@@ -1,0 +1,6 @@
+{
+  "name": "Constructor 3D de Matemática",
+  "description": "Entorno CAD 3D interactivo para geometría espacial y plana con mediciones, editor de vértices, exportación OBJ/ZIP y sincronización en la nube.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
