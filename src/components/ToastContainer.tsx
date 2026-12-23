@@ -5,16 +5,24 @@ import type { ToastItem } from '../types/scene';
 interface ToastContainerProps {
   toasts: ToastItem[];
   onDismiss: (id: string) => void;
+  playModeActive?: boolean;
 }
 
 export const ToastContainer: React.FC<ToastContainerProps> = ({
   toasts,
   onDismiss,
+  playModeActive = false,
 }) => {
   if (!toasts.length) return null;
 
   return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] flex flex-col gap-2 items-center pointer-events-none">
+    <div
+      className={`fixed z-[60] flex flex-col gap-2 pointer-events-none ${
+        playModeActive
+          ? 'top-12 left-1/2 -translate-x-1/2 items-center'
+          : 'bottom-4 left-1/2 -translate-x-1/2 items-center'
+      }`}
+    >
       {toasts.map((t) => {
         const colors =
           t.type === 'error'
@@ -28,7 +36,9 @@ export const ToastContainer: React.FC<ToastContainerProps> = ({
         return (
           <div
             key={t.id}
-            className={`pointer-events-auto flex items-center gap-2 px-3.5 py-2 rounded-lg border shadow-xl text-xs font-medium max-w-[90vw] ${colors}`}
+            className={`pointer-events-auto flex items-center gap-2 px-3.5 py-2 rounded-lg border shadow-xl text-xs font-medium ${
+              playModeActive ? 'max-w-[min(320px,85vw)]' : 'max-w-[90vw]'
+            } ${colors}`}
           >
             {t.type === 'success' ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />

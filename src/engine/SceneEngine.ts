@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import {
@@ -14,10 +15,18 @@ import type {
   AlignReference,
   CameraKeyframe,
   CameraMode,
+  CollectibleCurrency,
+  CollectibleKind,
   DefaultMeasureUnit,
   EngineSnapshot,
   ImageLibEntry,
   KeyframePlaybackState,
+  LevelSerialized,
+  LevelSummaryView,
+  LogicGraphDef,
+  LogicNodeDef,
+  LogicNodeKind,
+  LogicPortId,
   MeasureKind,
   MeasureLabelView,
   MeasureUnit,
@@ -27,9 +36,60 @@ import type {
   MeshEditSubMode,
   MeshLibEntry,
   MultiSelectionView,
+  NpcAvatarPreset,
+  NpcPaymentKind,
+  NpcShopItem,
+  NpcTriggerRule,
+  NpcWorldActionKind,
+  ObjectCollectibleConfig,
+  ObjectMotionConfig,
+  ObjectMotionKeyframe,
+  ObjectNpcConfig,
+  ObjectTriggerRule,
+  ObjectVehicleConfig,
   PatternName,
+  PbrMaterialConfig,
+  PbrPresetId,
+  PbrTextureSlot,
   PendingPlacement,
   PlacementTagView,
+  PlayAvatarConfig,
+  PlayAvatarPreset,
+  PlayCameraPerspective,
+  PlayCheckpointConfig,
+  PlayGoalConfig,
+  PlayHudConfig,
+  PlayIntroView,
+  PlayInventoryItemView,
+  PlayMessageBanner,
+  PlayModeView,
+  PlayNpcDialogueChoiceView,
+  PlayNpcDialogueView,
+  PlayNpcShopItemView,
+  PlayNpcShopView,
+  PlayNpcTradeView,
+  PlayNpcWalletView,
+  PlayQuestDef,
+  PlayRuntimeQuestView,
+  PlayRuntimeVariableView,
+  PlaySoundSettings,
+  PlaySpawnConfig,
+  PlayTelemetryView,
+  PlayVariableDef,
+  PlayVehicleView,
+  ResourceNodeConfig,
+  RtsAimTargetView,
+  RtsBuildingId,
+  RtsBuildingTargetView,
+  RtsOrderMenuView,
+  RtsPlayStateView,
+  RtsResourcePool,
+  RtsResourceType,
+  RtsTrainingPanelView,
+  RtsUnitKind,
+  RtsUnitOrder,
+  RtsUnitTargetView,
+  SceneEnvironmentConfig,
   SceneGroup,
   SceneGroupView,
   SceneObject,
@@ -40,16 +100,21 @@ import type {
   SheetOrientation,
   SheetSerialized,
   SheetSummaryView,
+  SkyPresetId,
   SolarTriangleMetrics,
   StickyNoteColor,
   StickyNoteItemView,
   StickyNoteOverlayView,
   StickyNoteSerialized,
+  SurfaceEffect,
   TextConfig,
   TextureConfig,
   ThemeMode,
   TransformGizmoMode,
+  TriggerVisibilityOp,
   Vec3,
+  VehicleKind,
+  VehiclePlayPhase,
   ViewPreset,
   WorkspaceDim,
   WorkspaceMode,
@@ -107,6 +172,7 @@ import {
   type MeshEditGizmoHandle,
   type MeshEditTransform,
   pickMeshEditEdgeScreen,
+  pickMeshEditEdgeScreenWithT,
   pickMeshEditVertexScreen,
   polyVertToWorld,
   worldVecToUser,
@@ -114,14 +180,22 @@ import {
 import {
   buildBufferGeometryFromPolyhedron,
   buildPolygonEdgeGeometryFromPolyhedron,
+  canConnectVerticesWithEdge,
   canonicalEdgeKey,
   clonePolyhedron,
   computeFaceNormal,
   computePolyFaceArea3D,
   computePolyhedronBounds,
+  connectVerticesWithEdge,
+  createFaceFromEdges,
+  createFaceFromVertices,
+  deletePolyhedronFaces,
   dissolvePolyhedronVertices,
   ensurePlanarFaces,
   extractUniquePolyEdges,
+  fillPolyhedronHoles,
+  findOpenBoundaryEdgeKeys,
+  findOpenBoundaryLoops,
   mergeCoplanarFacePolygons,
   parseEdgeKey,
   polyhedronFromBox,
@@ -133,11 +207,37 @@ import {
   polyhedronFromSphere,
   polyhedronFromTriangularPrism,
   polyhedronToObjAndBounds,
+  splitPolyEdgeAtT,
   subdividePolyhedronEdges,
   subdividePolyhedronFaces,
   type PolyhedronData,
   type Vec3Tuple,
 } from '../utils/polyhedron';
+import {
+  animatePlayAvatarRig,
+  clampPlayPosToWorldBounds,
+  collectPlayClimbables,
+  collectPlayColliders,
+  collectPlaySurfaceZones,
+  createPlayAvatarRig,
+  createPlayDynamicBodies,
+  DEFAULT_PLAY_AVATAR_CONFIG,
+  DEFAULT_PLAY_CONFIG,
+  detectPlayHazardContact,
+  disposePlayAvatarRig,
+  findSafePlaySpawn,
+  type PlayAvatarRig,
+  type PlayDynamicBody,
+  type PlayPhysicsBody,
+  type PlayWorldBounds,
+  pushNearestDynamicBody,
+  resolvePlayVehicleHorizontalCollisions,
+  resolveThirdPersonCameraPosition,
+  sampleGroundSupportY,
+  stepPlayDynamicBodies,
+  stepPlayPlayerPhysics,
+} from '../utils/playPhysics';
+import { PlayCameraShake, PlayParticleBurstSystem } from '../utils/playFeedback';
 import {
   buildUserAxisDeltaQuaternion,
   computeAlignmentDelta,
@@ -145,7 +245,13 @@ import {
   rotateUserPoseAroundPivot,
   segmentIntersectsRect2D,
 } from '../utils/selectionMath';
-import { autoDel, autoPut, validarEscena } from '../utils/storage';
+import {
+  autoDel,
+  autoPut,
+  loadLocalSoundSettings,
+  saveLocalSoundSettings,
+  validarEscena,
+} from '../utils/storage';
 import {
   clampSunAzimuth,
   clampSunElevation,
@@ -159,9 +265,130 @@ import {
 } from '../utils/solarMath';
 import {
   drawTextOnContext,
+  getLavaSurfaceCanvases,
+  getWaterSurfaceCanvas,
   imageFileToResizedDataUrl,
   texCanvas,
 } from '../utils/textures';
+import {
+  clonePbrConfig,
+  getPbrPresetDef,
+  getProceduralPbrCanvases,
+  hasActivePbrConfig,
+} from '../utils/pbrTextures';
+import {
+  applyTerrainBrushStroke,
+  cloneTerrainConfig,
+  decodeSculptOffsets,
+  DEFAULT_TERRAIN_CONFIG,
+  encodeSculptOffsets,
+  getTerrainHeightBounds,
+  getTerrainPresetDef,
+  sampleTerrainHeight,
+  type TerrainBrushMode,
+  type TerrainConfig,
+  type TerrainPresetId,
+} from '../utils/terrain';
+import {
+  cloneFloorGuideZone,
+  cloneFloorGuidesConfig,
+  createFloorGuideId,
+  DEFAULT_FLOOR_GUIDES_CONFIG,
+  findNearestZoneCenterSnap,
+  FLOOR_GUIDE_COLORS,
+  generateFloorGuidePresetZones,
+  type FloorGuidePresetId,
+  type FloorGuidesConfig,
+  type FloorGuideShape,
+  type FloorGuideZone,
+} from '../utils/floorGuides';
+import {
+  cloneLogicGraphs,
+  LOGIC_TEMPLATES,
+  makeLogicId,
+  normalizeLogicGraphs,
+} from '../utils/logicGraph';
+import {
+  computeAtmosphereAppearance,
+  DEFAULT_ENVIRONMENT_CONFIG,
+  getSkyPresetDefinition,
+  normalizeEnvironmentConfig,
+} from '../utils/environment';
+import { AtmosphereEffectsRig } from '../utils/atmosphereEffects';
+import {
+  applyGroupCollectibleSpin,
+  applyGroupMotionPose,
+  buildGroupMotionRestPose,
+  cloneCollectibleConfig,
+  cloneObjectMotionConfig,
+  cloneObjectTriggers,
+  cloneNpcConfig,
+  clonePlayHudConfig,
+  cloneVehicleConfig,
+  createInitialMotionRuntime,
+  DEFAULT_PLAY_HUD_CONFIG,
+  detectObjectInGroupZoneOverlap,
+  detectObjectInZoneOverlap,
+  detectPlayerGroupTriggerOverlap,
+  detectPlayerObjectTriggerOverlap,
+  evaluateObjectMotionTransform,
+  formatCollectiblePrice,
+  type GroupMotionRestPose,
+  makeDefaultNpcConfig,
+  makeDefaultPlayQuest,
+  makeDefaultPlayVariable,
+  makeDefaultTriggerRule,
+  normalizeCollectibleConfig,
+  normalizeNpcConfig,
+  normalizeObjectMotionConfig,
+  normalizeObjectTriggers,
+  normalizePlayHudConfig,
+  normalizeVehicleConfig,
+  NPC_PRESET_OPTIONS,
+  OBJECT_MOTION_PRESETS,
+  type ObjectMotionRuntimeState,
+  formatQuestRewardLabel,
+  playGameChime,
+  stepObjectMotionRuntime,
+} from '../utils/gameLogic';
+import { soundEngine } from '../utils/soundEngine';
+import {
+  detectVehiclePartRole,
+  getDefaultSeatOffsetUser,
+  VEHICLE_PREFAB_SPECS,
+  type VehiclePartRole,
+} from '../utils/vehiclePrefabs';
+import {
+  buildNpcRoleTemplateConfig,
+  NPC_ROLE_TEMPLATES,
+  PUZZLE_PREFAB_PRESETS,
+  type NpcRoleTemplateId,
+  type PuzzlePrefabKind,
+} from '../utils/puzzlePrefabs';
+import {
+  applyGhostMaterialTint,
+  buildFirstPersonToolRig,
+  buildResourceNodeRig,
+  buildRtsBuildingMesh,
+  buildRtsOrderRingMesh,
+  buildRtsUnitGearGroup,
+  canAffordRtsCost,
+  cloneResourceNodeConfig,
+  createEmptyRtsPool,
+  disposeObject3DDeep,
+  formatRtsCostText,
+  getRtsBuildingDef,
+  getRtsOrderLabel,
+  getRtsOrderRingHex,
+  getRtsUnitDef,
+  getTrainableUnitsForBuilding,
+  makeDefaultResourceNodeConfig,
+  RTS_ORDER_META,
+  RTS_RESOURCE_META,
+  RTS_RESOURCE_TYPES,
+  spendRtsCost,
+  type FirstPersonToolRig,
+} from '../utils/rts';
 
 interface HistoryFrame {
   s: {
@@ -171,8 +398,31 @@ interface HistoryFrame {
     sunElevationDeg: number;
     sunAzimuthDeg: number;
     showSunGuide: boolean;
-    grupos: { g: SceneGroup; nombre: string; lk: boolean; gi: number; inc: number }[];
+    environment: SceneEnvironmentConfig;
+    terrain: TerrainConfig;
+    floorGuides: FloorGuidesConfig;
+    playSpawn: PlaySpawnConfig | null;
+    playCheckpoints: PlayCheckpointConfig[];
+    playGoal: PlayGoalConfig | null;
+    playMaxLives: number;
+    playAvatar: PlayAvatarConfig;
+    playHud: PlayHudConfig;
+    logicGraphs: LogicGraphDef[];
+    grupos: {
+      g: SceneGroup;
+      nombre: string;
+      lk: boolean;
+      hidden?: boolean;
+      gi: number;
+      inc: number;
+      isTriggerZone?: boolean;
+      triggers?: ObjectTriggerRule[];
+      motion?: ObjectMotionConfig | null;
+      collectible?: ObjectCollectibleConfig | null;
+      vehicle?: ObjectVehicleConfig | null;
+    }[];
     objs: {
+      id: string;
       o: SceneObject;
       tipo: ShapeType;
       nombre: string;
@@ -187,11 +437,26 @@ interface HistoryFrame {
       opacity: number;
       shininess: number;
       specularColor: string;
+      surfaceEffect: SurfaceEffect;
+      pbr: PbrMaterialConfig | null;
       showDims: boolean;
       castShadow: boolean;
       showSunRay: boolean;
       lk: boolean;
+      hidden?: boolean;
       col: boolean;
+      dyn?: boolean;
+      climbable?: boolean;
+      hazard?: boolean;
+      mass?: number;
+      bounce?: number;
+      isTriggerZone?: boolean;
+      triggers?: ObjectTriggerRule[];
+      motion?: ObjectMotionConfig | null;
+      collectible?: ObjectCollectibleConfig | null;
+      vehicle?: ObjectVehicleConfig | null;
+      npc?: ObjectNpcConfig | null;
+      resourceNode?: ResourceNodeConfig | null;
       pts: [number, number][] | null;
       f0: ShapeType | null;
       sg: number;
@@ -213,6 +478,55 @@ interface HistoryFrame {
     }[];
   };
   k: string;
+}
+
+interface PlayVehiclePartRuntime {
+  obj: SceneObject;
+  role: VehiclePartRole;
+  relOriginLocal: THREE.Vector3;
+  partCenterLocal: THREE.Vector3;
+  relQuatLocal: THREE.Quaternion;
+  wheelRadius: number;
+  steerAxisLocal: THREE.Vector3;
+}
+
+interface PlayVehicleRuntime {
+  key: string;
+  group: SceneGroup | null;
+  obj: SceneObject | null;
+  name: string;
+  config: ObjectVehicleConfig;
+  partIds: Set<string>;
+  parts: PlayVehiclePartRuntime[];
+  pos: THREE.Vector3;
+  yaw: number;
+  velY: number;
+  grounded: boolean;
+  signedSpeed: number;
+  steerAngle: number;
+  wheelSpin: number;
+  bankRoll: number;
+  pitchTilt: number;
+  wheelRadius: number;
+  seatLocal: THREE.Vector3;
+  radius: number;
+  height: number;
+}
+
+interface PlayNpcRuntimeState {
+  obj: SceneObject;
+  config: ObjectNpcConfig;
+  rig: PlayAvatarRig;
+  pos: THREE.Vector3;
+  yaw: number;
+  waypointIdx: number;
+  pingPongDir: 1 | -1;
+  pauseTimer: number;
+  speed: number;
+  chasing: boolean;
+  loseSightTimer: number;
+  chaseCooldown: number;
+  lastSeenPos: THREE.Vector3 | null;
 }
 
 interface MeasureVisual {
@@ -257,6 +571,7 @@ export interface EngineCallbacks {
   onUserSelection?: () => void;
   onPlacementTagChange: (tag: PlacementTagView) => void;
   onSelectionBoxChange?: (box: SelectionBoxView) => void;
+  onPlayTelemetryChange?: (telemetry: PlayTelemetryView) => void;
   onToast: (type: 'info' | 'success' | 'warning' | 'error', message: string) => void;
 }
 
@@ -274,6 +589,18 @@ export class SceneEngine {
   private controls!: OrbitControls;
   private spaceGroup: THREE.Group | null = null;
   private shadowFloorMesh: THREE.Mesh | null = null;
+  private horizonGroundMesh: THREE.Mesh | null = null;
+  private terrainMesh: THREE.Mesh | null = null;
+  private terrainGridLines: THREE.LineSegments | null = null;
+  private terrainBrushCursor: THREE.Mesh | null = null;
+  private terrainOwnedTextures: THREE.Texture[] = [];
+  private skyMesh: Sky | null = null;
+  private starPoints: THREE.Points | null = null;
+  private fogExp: THREE.FogExp2 | null = null;
+  private atmosphereRig: AtmosphereEffectsRig | null = null;
+  private lastFogColorHex = 0xbdd6eb;
+  private atmosphereSwAccum = 0;
+  private cloudAnimTime = 0;
   private sunRayGroup: THREE.Group | null = null;
   private sunRayLabels: {
     id: string;
@@ -281,11 +608,18 @@ export class SceneEngine {
     text: string;
     fontSizePx?: number;
   }[] = [];
+  private ambientLight!: THREE.AmbientLight;
+  private hemiLight!: THREE.HemisphereLight;
   private d1Light!: THREE.DirectionalLight;
+  private d2Light!: THREE.DirectionalLight;
   private sunLight!: THREE.DirectionalLight;
   private isSwGl = false;
   private placementMarker: THREE.Group | null = null;
   private snapMarker: THREE.Group | null = null;
+  private playSpawnMarker: THREE.Group | null = null;
+  private playCheckpointGroup: THREE.Group | null = null;
+  private playGoalMarker: THREE.Group | null = null;
+  private playGoalCrystal: THREE.Mesh | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
 
   private rafId = 0;
@@ -299,12 +633,16 @@ export class SceneEngine {
   private sheets: SheetSerialized[] = [];
   private activeSheetIndex = 0;
   private sheetIdc = 1;
+  private levels: LevelSerialized[] = [];
+  private activeLevelIndex = 0;
+  private levelIdc = 1;
   private dim: WorkspaceDim = { x: 4, y: 3, z: 2.5 };
   private colDef = false;
-  private shadowDef = false;
+  private shadowDef = true;
   private sunElevationDeg = DEFAULT_SUN_ELEVATION_DEG;
   private sunAzimuthDeg = DEFAULT_SUN_AZIMUTH_DEG;
   private showSunGuide = false;
+  private environment: SceneEnvironmentConfig = { ...DEFAULT_ENVIRONMENT_CONFIG };
   private paso = 0.5;
   private markerScale2D = 1;
   private transformGizmoEnabled = true;
@@ -313,6 +651,8 @@ export class SceneEngine {
   private snapInfo: { kind: SnapKind; label: string } | null = null;
   private dirty = false;
   private needsRender = true;
+  private shadowDirty = true;
+  private playShadowCooldown = 0;
 
   private objs: SceneObject[] = [];
   private grupos: SceneGroup[] = [];
@@ -378,6 +718,7 @@ export class SceneEngine {
   // Direct 3D Mesh Edit Mode state
   private meshEditGroup: THREE.Group | null = null;
   private meshEditGizmoGroup: THREE.Group | null = null;
+  private meshEditDrawPreviewGroup: THREE.Group | null = null;
   private meshEditGizmoHandles: MeshEditGizmoHandle[] = [];
   private meshEditGizmoSig = '';
   private hoveredMeshEditGizmoKey: string | null = null;
@@ -394,6 +735,29 @@ export class SceneEngine {
     hoveredVert: number | null;
     hoveredEdge: string | null;
     hoveredFace: number | null;
+    drawEdgeMode: boolean;
+    drawEdgeStart:
+      | { kind: 'vertex'; vertIdx: number; pointWorld: THREE.Vector3 }
+      | {
+          kind: 'edge';
+          u: number;
+          v: number;
+          t: number;
+          key: string;
+          pointWorld: THREE.Vector3;
+        }
+      | null;
+    drawEdgeHover:
+      | { kind: 'vertex'; vertIdx: number; pointWorld: THREE.Vector3 }
+      | {
+          kind: 'edge';
+          u: number;
+          v: number;
+          t: number;
+          key: string;
+          pointWorld: THREE.Vector3;
+        }
+      | null;
     pickMesh: THREE.Mesh | null;
     triToFace: number[];
     vertInstanced: THREE.InstancedMesh | null;
@@ -497,9 +861,261 @@ export class SceneEngine {
   private oPos = new THREE.Vector3();
   private oTgt = new THREE.Vector3();
   private camSaved: Partial<Record<CameraMode, { p: THREE.Vector3; yaw: number; pitch: number }>> = {};
-  private walkStart: { x: number; y: number } | null = null;
+  private walkStart: { x: number; y: number; z?: number } | null = null;
   private lookDrag: { id: number; x: number; y: number; x0: number; y0: number } | null = null;
+  private pendingWalkToolClick: { id: number; x0: number; y0: number } | null = null;
   private T0 = performance.now();
+
+  // Play Mode (Live physics + player controller)
+  private playModeState: PlayModeView = {
+    active: false,
+    paused: false,
+    perspective: 'first',
+    gravityEnabled: true,
+    collideAllSolids: true,
+    grounded: true,
+    climbing: false,
+    liquidState: 'none',
+    submerged: false,
+    pointerLocked: false,
+    lives: 3,
+    maxLives: 3,
+    score: 0,
+    hasScoreTriggers: false,
+    elapsedTimeSec: 0,
+    timerMode: 'countup',
+    timerRemainingSec: 60,
+    coinsCollected: 0,
+    coinsTotal: 0,
+    keysCollected: 0,
+    keysTotal: 0,
+    collectedKeys: [],
+    inventory: [],
+    selectedInventoryId: null,
+    variables: [],
+    hudConfig: clonePlayHudConfig(DEFAULT_PLAY_HUD_CONFIG),
+    activeMessage: null,
+    interactPrompt: null,
+    activeDialogue: null,
+    vehicleState: null,
+    gameOver: false,
+    victory: false,
+    currentLevelIndex: 0,
+    totalLevels: 1,
+    currentLevelName: 'Nivel 1',
+    hasGoalInLevel: false,
+    activeCheckpointId: null,
+    activeCheckpointName: null,
+    checkpointsReached: 0,
+    checkpointsTotal: 0,
+  };
+  private playBody: PlayPhysicsBody = {
+    pos: new THREE.Vector3(2, 0, -0.5),
+    vel: new THREE.Vector3(),
+    grounded: true,
+    climbing: false,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+  };
+  private playSpawn: PlaySpawnConfig | null = null;
+  private placingPlaySpawn = false;
+  private playCheckpoints: PlayCheckpointConfig[] = [];
+  private placingPlayCheckpoint = false;
+  private playGoal: PlayGoalConfig | null = null;
+  private placingPlayGoal = false;
+  private placingNpcWaypointUid: number | null = null;
+  private playMaxLives = 3;
+  private playAvatarConfig: PlayAvatarConfig = { ...DEFAULT_PLAY_AVATAR_CONFIG };
+  private playHud: PlayHudConfig = clonePlayHudConfig(DEFAULT_PLAY_HUD_CONFIG);
+  private logicGraphs: LogicGraphDef[] = [];
+  private playLogicOnceNodeIds = new Set<string>();
+  private playLogicInsideObjIds = new Set<string>();
+  private playLogicCooldowns = new Map<string, number>();
+  private playLogicNpcModes = new Map<
+    string,
+    {
+      mode: 'chase' | 'follow' | 'idle';
+      speed: number;
+      hurtOnTouch: boolean;
+      cooldown: number;
+      alertMessage?: string;
+    }
+  >();
+  private playLogicOrigNpcTriggers = new Map<string, NpcTriggerRule[] | undefined>();
+  private playLogicOpenedDialogue = false;
+  private playVisitedCheckpointIds = new Set<string>();
+  private playActiveCheckpointId: string | null = null;
+  private playSpawnPos = new THREE.Vector3(2, 0, -0.5);
+  private playRespawnPos = new THREE.Vector3(2, 0, -0.5);
+  private playRespawnYaw = 0;
+  private playDamageCooldown = 0;
+  private playDamageFlashTimer = 0;
+  private playLavaTimer = 0;
+  private playLavaWarned = false;
+  private surfaceAnimTime = 0;
+  private playJumpQueued = false;
+  private playInteractQueued = false;
+  private playScore = 0;
+  private playCompletedQuestIds = new Set<string>();
+  private playAllQuestsDoneNotified = false;
+  private playGoalWarnCooldown = 0;
+  private playTimerSec = 0;
+  private playTimerExpired = false;
+  private playCoinsCollected = 0;
+  private playCoinsTotal = 0;
+  private playKeysCollected = 0;
+  private playKeysTotal = 0;
+  private playCollectedKeyNames: string[] = [];
+  private playCollectedKeyEntries: { keyName: string; objName: string; objId: string }[] = [];
+  private playInventory: PlayInventoryItemView[] = [];
+  private playSelectedInventoryId: string | null = null;
+  private playInventoryOrderCounter = 0;
+  private playInventoryLevelStart: PlayInventoryItemView[] = [];
+  private playKeyNamesLevelStart: string[] = [];
+  private playKeyEntriesLevelStart: { keyName: string; objName: string; objId: string }[] = [];
+  private playInventorySourceObjIds = new Map<string, string[]>();
+  private playInventorySourceGroupIds = new Map<string, number[]>();
+  private playInventoryTemplates = new Map<
+    string,
+    {
+      tipo: ShapeType;
+      mesh: string | null;
+      d: Vec3;
+      co: string;
+      inc: number;
+      gi: number;
+      roll: number;
+      nombre: string;
+      collectible: ObjectCollectibleConfig;
+      vehicle?: ObjectVehicleConfig | null;
+    }
+  >();
+  private playInventoryGroupTemplates = new Map<
+    string,
+    {
+      nombre: string;
+      collectible: ObjectCollectibleConfig;
+      vehicle?: ObjectVehicleConfig | null;
+      members: {
+        offset: Vec3;
+        tipo: ShapeType;
+        mesh: string | null;
+        d: Vec3;
+        base: Vec3;
+        co: string;
+        wf: boolean;
+        opacity: number;
+        shininess: number;
+        specularColor: string;
+        surfaceEffect: SurfaceEffect;
+        pbr: PbrMaterialConfig | null;
+        castShadow: boolean;
+        inc: number;
+        gi: number;
+        roll: number;
+        pts: [number, number][] | null;
+        f0: ShapeType | null;
+        sg: number;
+        exacto: boolean;
+        txt: TextConfig | null;
+        tex: TextureConfig | null;
+        nombre: string;
+        vehicle?: ObjectVehicleConfig | null;
+      }[];
+    }
+  >();
+  private playCollectibleDropCooldowns = new Map<string, number>();
+  private playCollectibleBuyWarnCooldowns = new Map<string, number>();
+  private playVariables: Record<string, number> = {};
+  private playCollectibleRespawns = new Map<string, number>();
+  private playCollectibleTime = 0;
+  private playActiveMessage: (PlayMessageBanner & { expiresAt: number }) | null = null;
+  private playInteractPrompt: string | null = null;
+  private playMotionStates = new Map<string, ObjectMotionRuntimeState>();
+  private playRuntimeMotions = new Map<string, ObjectMotionConfig>();
+  private playGroupRestPoses = new Map<number, GroupMotionRestPose>();
+  private playHiddenObjIds = new Set<string>();
+  private playHiddenGroupIds = new Set<number>();
+  private playPurchasedKeys = new Set<string>();
+  private playUnlockedUseKeys = new Set<string>();
+  private playDeployedVehicleKeys = new Set<string>();
+  private playInsideTriggerObjIds = new Set<string>();
+  private playObjectInsideZoneMap = new Map<string, Set<string>>();
+  private playObjectZonesPrimed = false;
+  private playFiredOnceRuleIds = new Set<string>();
+  private playRuleCooldowns = new Map<string, number>();
+  private playGroundedCollider: THREE.Object3D | null = null;
+  private playTeleportGraceTimer = 0;
+  private playVehicleLockedWarnTimer = 0;
+  private motionPreviewUid: number | null = null;
+  private motionPreviewRuntime: ObjectMotionRuntimeState | null = null;
+  private motionPreviewGroupId: number | null = null;
+  private motionPreviewGroupRest: GroupMotionRestPose | null = null;
+  private npcRigs = new Map<SceneObject, PlayAvatarRig>();
+  private npcRigKeys = new Map<SceneObject, string>();
+  private npcPreviewUid: number | null = null;
+  private npcPreviewState: {
+    waypointIdx: number;
+    pingPongDir: 1 | -1;
+    pauseTimer: number;
+    pos: THREE.Vector3;
+    yaw: number;
+  } | null = null;
+  private npcPathGuideGroup: THREE.Group | null = null;
+  private playNpcStates = new Map<string, PlayNpcRuntimeState>();
+  private playNpcUnlockedTrades = new Set<string>();
+  private playNpcShopPurchases = new Map<string, number>();
+  private playNpcLastActionNote: {
+    text: string;
+    tone: 'success' | 'warning' | 'info';
+  } | null = null;
+  private playActiveDialogue: {
+    npcObjId: string;
+    npcName: string;
+    role: string;
+    nodeId: string;
+    customText?: string;
+  } | null = null;
+  private objIdCounter = 0;
+  private playDynamicBodies: PlayDynamicBody[] = [];
+  private playAvatar: PlayAvatarRig | null = null;
+  private playAvatarFacingYaw = 0;
+  private playParticles: PlayParticleBurstSystem | null = null;
+  private playCamShake = new PlayCameraShake();
+  private playLandImpactTimer = 0;
+  private playLandImpactIntensity = 0;
+  private playPickupAnimTimer = 0;
+  private playFallPeakY: number | null = null;
+  private playTelemetryLastEmitMs = 0;
+  private soundSettings: PlaySoundSettings = loadLocalSoundSettings();
+  private playStepAccumulator = 0;
+  private playVehicles: PlayVehicleRuntime[] = [];
+  private playMountedVehicleKey: string | null = null;
+  private playVehiclePhase: VehiclePlayPhase = 'none';
+  private playVehicleMountElapsed = 0;
+  private playVehicleMountStartPos = new THREE.Vector3();
+  private playVehicleMountStartYaw = 0;
+  private playVehicleDismountPos = new THREE.Vector3();
+  private playVehicleDismountYaw = 0;
+  private playPerspectiveBeforeVehicle: PlayCameraPerspective | null = null;
+  private playVehicleDustTimer = 0;
+  private playBackup: {
+    snap: HistoryFrame['s'];
+    levels: LevelSerialized[];
+    activeLevelIndex: number;
+    startLevelIndex: number;
+    reloadedSceneDuringPlay: boolean;
+    dirty: boolean;
+    camMode: CameraMode;
+    camPos: THREE.Vector3;
+    camTarget: THREE.Vector3;
+    yaw: number;
+    pitch: number;
+    fov: number;
+    sel: SceneObject | null;
+    selG: SceneGroup | null;
+    marc: Set<SceneObject>;
+  } | null = null;
 
   // Drag / Placement / Measurement
   private pendingPlacement: PendingPlacement | null = null;
@@ -571,17 +1187,133 @@ export class SceneEngine {
   private lastMeasureLabelsSig = '__init__';
   private lastStickyNotesSig = '__init__';
 
-  // Camera Keyframes (Presentación)
+  // Camera Keyframes (Presentación & Intro cinematográfica)
   private keyframes: CameraKeyframe[] = [];
   private kfPlayback: KeyframePlaybackState = {
     playing: false,
     paused: false,
     loop: false,
-    durationSec: 2.5,
+    durationSec: 3.0,
     progress: 0,
     activeIndex: 0,
+    playIntroOnStart: false,
+    introTitle: '',
   };
   private kfLastEmitTime = 0;
+  private playIntro: {
+    active: boolean;
+    elapsed: number;
+    totalDur: number;
+    paused: boolean;
+    slideDurations: number[];
+    slideStarts: number[];
+    slideIndex: number;
+    frames: CameraKeyframe[];
+    title: string;
+    isMidGame: boolean;
+    savedCamera: {
+      pos: THREE.Vector3;
+      quat: THREE.Quaternion;
+      fov: number;
+      avatarVisible: boolean;
+    } | null;
+  } | null = null;
+  private playIntroLastEmitMs = 0;
+
+  // Large-scale construction, interior cutaway & layer visibility (Editor only)
+  private performanceMode = false;
+  private sectionCutEnabled = false;
+  private sectionCutZ = 2.0;
+  private sectionCutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 2.0);
+  // Parametric + sculpted terrain heightfield
+  private terrain: TerrainConfig = cloneTerrainConfig(DEFAULT_TERRAIN_CONFIG);
+  private terrainSculptGrid: Float32Array = decodeSculptOffsets(DEFAULT_TERRAIN_CONFIG);
+  private terrainBrushMode: TerrainBrushMode = 'none';
+  private terrainBrushRadius = 2.5;
+  private terrainBrushStrength = 0.55;
+  private terrainBrushDragging: { pointerId: number; flattenY: number; changed: boolean } | null = null;
+  // Floor placement zone guides (editor-only unless showInPlay is true)
+  private floorGuides: FloorGuidesConfig = cloneFloorGuidesConfig(DEFAULT_FLOOR_GUIDES_CONFIG);
+  private selectedFloorGuideId: string | null = null;
+  private floorGuidesGroup: THREE.Group | null = null;
+  private floorGuidesTextures: THREE.Texture[] = [];
+  // Editor-only trigger connection links (plate -> door, switch -> bridge, portal A <-> B, etc.)
+  private showTriggerLinks = true;
+  private triggerLinksGroup: THREE.Group | null = null;
+  // RTS gatherable resource nodes & real-time building state
+  private resourceNodeRigs = new Map<SceneObject, THREE.Group>();
+  private resourceNodeRigKeys = new Map<SceneObject, string>();
+  private playRtsResources: RtsResourcePool = createEmptyRtsPool();
+  private playRtsNodeStates = new Map<
+    string,
+    {
+      amount: number;
+      respawnLeft: number;
+      wobbleTimer: number;
+      baseScale: THREE.Vector3;
+      origVisible: boolean;
+      origCol: boolean;
+    }
+  >();
+  private playRtsAimTarget: RtsAimTargetView | null = null;
+  private playRtsBuildActive = false;
+  private playRtsSelectedBuilding: RtsBuildingId = 'casa';
+  private playRtsBuildRotationDeg = 0;
+  private playRtsGhostMesh: THREE.Group | null = null;
+  private playRtsGhostBuildingId: RtsBuildingId | null = null;
+  private playRtsGhostValid = false;
+  private playRtsGhostReason: 'resources' | 'blocked' | 'bounds' | null = null;
+  private playRtsGhostPos = new THREE.Vector3();
+  private playRtsPlacedBuildings: {
+    group: THREE.Group;
+    collider: THREE.Mesh;
+    box: THREE.Box3;
+    spawnAnim: number;
+    buildProgress: number;
+    buildingId: RtsBuildingId;
+    rotationRad: number;
+    queue: {
+      id: string;
+      unitKind: RtsUnitKind;
+      remainingSec: number;
+      totalSec: number;
+    }[];
+  }[] = [];
+  private playRtsUnits: {
+    id: string;
+    name: string;
+    kind: RtsUnitKind;
+    order: RtsUnitOrder;
+    isSceneNpc: boolean;
+    sceneObj?: SceneObject;
+    rig?: PlayAvatarRig;
+    root: THREE.Group;
+    ringMesh: THREE.Mesh;
+    gearGroup?: THREE.Group;
+    pos: THREE.Vector3;
+    yaw: number;
+    guardPos: THREE.Vector3;
+    targetNodeId: string | null;
+    actionTimer: number;
+    swingTimer: number;
+    walkSpeed: number;
+  }[] = [];
+  private playRtsUnitSeq = 0;
+  private playRtsQueueSeq = 0;
+  private playRtsAimUnit: RtsUnitTargetView | null = null;
+  private playRtsAimBuilding: RtsBuildingTargetView | null = null;
+  private playRtsOrderMenu: {
+    open: boolean;
+    scope: 'single' | 'all';
+    targetUnitId: string | null;
+  } = { open: false, scope: 'single', targetUnitId: null };
+  private playRtsTrainingBuildingIdx: number | null = null;
+  private playRtsToolRig: FirstPersonToolRig | null = null;
+  private playRtsSwingTimer = 0;
+  private playRtsGatherCooldown = 0;
+  private playRtsToolBobTime = 0;
+  private playRtsStateDirty = false;
+  private triggerLinksSignature = '';
   private singleTween: {
     fromPos: THREE.Vector3;
     fromTarget: THREE.Vector3;
@@ -609,6 +1341,7 @@ export class SceneEngine {
     this.markerScale2D = clamp(initialMarkerScale2D || 1, 0.3, 3.0);
     this.transformGizmoEnabled = initialTransformGizmoEnabled;
     this.transformGizmoMode = initialTransformGizmoMode;
+    soundEngine.setSettings(this.soundSettings);
     this.init();
   }
 
@@ -639,7 +1372,7 @@ export class SceneEngine {
 
     const w = this.getWidth();
     const h = this.getHeight();
-    this.camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 300);
+    this.camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 1000);
 
     try {
       this.renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -655,8 +1388,13 @@ export class SceneEngine {
     this.renderer.setPixelRatio(
       isSw ? 1 : Math.min(window.devicePixelRatio || 1, 2)
     );
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = this.environment.exposure;
     this.renderer.shadowMap.enabled = false;
-    this.renderer.shadowMap.type = isSw ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.type = isSw ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+    this.renderer.localClippingEnabled = true;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -676,19 +1414,44 @@ export class SceneEngine {
       this.interruptCameraAnimation();
     });
 
-    // Three-point calibrated studio lighting + on-demand solar shadow light
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.85));
-    const d1 = new THREE.DirectionalLight(0xffffff, 1.1);
+    // Procedural atmospheric Sky dome + subtle night starfield
+    const sky = new Sky();
+    sky.scale.setScalar(450);
+    sky.frustumCulled = false;
+    sky.renderOrder = -2;
+    this.scene.add(sky);
+    this.skyMesh = sky;
+
+    this.starPoints = this.createStarfieldPoints();
+    this.starPoints.visible = false;
+    this.scene.add(this.starPoints);
+    this.fogExp = new THREE.FogExp2(0xbdd6eb, this.environment.fogDensity);
+    this.atmosphereRig = new AtmosphereEffectsRig();
+    this.scene.add(this.atmosphereRig.group);
+
+    // Calibrated atmospheric + studio lighting rig
+    const ambient = new THREE.AmbientLight(0xffffff, 0.22);
+    this.scene.add(ambient);
+    this.ambientLight = ambient;
+
+    const hemi = new THREE.HemisphereLight(0x8ecdf8, 0x7c7b72, 0.9);
+    hemi.position.set(0, 50, 0);
+    this.scene.add(hemi);
+    this.hemiLight = hemi;
+
+    const d1 = new THREE.DirectionalLight(0xffffff, 0.15);
     d1.position.set(6, 10, 8);
     this.scene.add(d1);
     this.d1Light = d1;
-    const d2 = new THREE.DirectionalLight(0xffffff, 0.4);
+
+    const d2 = new THREE.DirectionalLight(0xdbeafe, 0.28);
     d2.position.set(-6, 5, -6);
     this.scene.add(d2);
+    this.d2Light = d2;
 
-    const sun = new THREE.DirectionalLight(0xfff7ed, 0.9);
+    const sun = new THREE.DirectionalLight(0xfff6e5, 2.15);
     sun.castShadow = false;
-    sun.visible = false;
+    sun.visible = true;
     const smSize = isSw ? 512 : 1024;
     sun.shadow.mapSize.set(smSize, smSize);
     sun.shadow.bias = -0.0005;
@@ -717,6 +1480,10 @@ export class SceneEngine {
     this.meshEditGizmoGroup.visible = false;
     this.scene.add(this.meshEditGizmoGroup);
 
+    this.meshEditDrawPreviewGroup = new THREE.Group();
+    this.meshEditDrawPreviewGroup.visible = false;
+    this.scene.add(this.meshEditDrawPreviewGroup);
+
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       const roomEnv = new RoomEnvironment();
@@ -730,6 +1497,14 @@ export class SceneEngine {
 
     this.buildPlacementMarker();
     this.buildSnapMarker();
+    this.buildPlaySpawnMarker();
+    this.playCheckpointGroup = new THREE.Group();
+    this.playCheckpointGroup.name = 'PlayCheckpointMarkers';
+    this.scene.add(this.playCheckpointGroup);
+    this.refreshPlayCheckpointMarkers();
+    this.buildPlayGoalMarker();
+    this.playParticles = new PlayParticleBurstSystem();
+    this.scene.add(this.playParticles.mesh);
     this.applyWorkspaceControls();
     this.bindCanvasEvents(cv);
 
@@ -740,8 +1515,17 @@ export class SceneEngine {
     window.addEventListener('pointerup', this.onWindowPointerUp);
     window.addEventListener('pointercancel', this.onWindowPointerCancel);
     window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
 
     this.rebuildSpace();
+    this.levels = [
+      {
+        id: `level_${this.levelIdc++}`,
+        name: 'Nivel 1',
+        scene: this.serializeCurrentSingleSheet(),
+      },
+    ];
+    this.activeLevelIndex = 0;
     this.vista('p');
     this.histReset();
     this.emitState();
@@ -764,6 +1548,7 @@ export class SceneEngine {
     if (this.isDisposed || !this.renderer) return;
     const w = this.getWidth();
     const h = this.getHeight();
+    if (w <= 0 || h <= 0) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -857,6 +1642,323 @@ export class SceneEngine {
     this.scene.add(g);
   }
 
+  private buildPlaySpawnMarker(): void {
+    const g = new THREE.Group();
+    g.name = 'PlaySpawnMarker';
+
+    const outerRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.27, 0.34, 40),
+      new THREE.MeshBasicMaterial({
+        color: 0x10b981,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95,
+      })
+    );
+    outerRing.rotation.x = -Math.PI / 2;
+    outerRing.position.y = 0.014;
+    g.add(outerRing);
+
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.25, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x34d399,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.25,
+      })
+    );
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = 0.012;
+    g.add(disc);
+
+    // Forward direction arrow along -Z
+    const arrowShape = new THREE.Shape();
+    arrowShape.moveTo(0, 0.44);
+    arrowShape.lineTo(-0.14, 0.22);
+    arrowShape.lineTo(-0.05, 0.22);
+    arrowShape.lineTo(-0.05, 0.06);
+    arrowShape.lineTo(0.05, 0.06);
+    arrowShape.lineTo(0.05, 0.22);
+    arrowShape.lineTo(0.14, 0.22);
+    arrowShape.closePath();
+    const arrowGeo = new THREE.ShapeGeometry(arrowShape);
+    arrowGeo.rotateX(-Math.PI / 2);
+    const arrow = new THREE.Mesh(
+      arrowGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x6ee7b7,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95,
+      })
+    );
+    arrow.position.y = 0.018;
+    g.add(arrow);
+
+    // Subtle player-height beacon post + head sphere
+    const bodyCol = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.035, 0.055, 1.05, 14),
+      new THREE.MeshBasicMaterial({
+        color: 0x10b981,
+        transparent: true,
+        opacity: 0.55,
+      })
+    );
+    bodyCol.position.y = 0.525;
+    g.add(bodyCol);
+
+    const headDot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 16, 12),
+      new THREE.MeshBasicMaterial({
+        color: 0x34d399,
+        transparent: true,
+        opacity: 0.85,
+      })
+    );
+    headDot.position.y = 1.24;
+    g.add(headDot);
+
+    g.traverse((c) => {
+      c.raycast = () => {};
+    });
+    g.renderOrder = 95;
+    g.visible = false;
+    this.playSpawnMarker = g;
+    this.scene.add(g);
+  }
+
+  private setPlaySpawnMarkerPreviewMode(isPreview: boolean): void {
+    if (!this.playSpawnMarker) return;
+    this.playSpawnMarker.traverse((c) => {
+      const m = c as THREE.Mesh;
+      if (!m.isMesh || !m.material) return;
+      const mat = m.material as THREE.MeshBasicMaterial;
+      if (typeof mat.userData.baseOpacity !== 'number') {
+        mat.userData.baseOpacity = mat.opacity;
+      }
+      mat.opacity = isPreview
+        ? Math.max(0.22, mat.userData.baseOpacity * 0.65)
+        : mat.userData.baseOpacity;
+    });
+  }
+
+  private computePlacementYawFromCamera(fallbackYaw = 0): number {
+    const camFwd = new THREE.Vector3();
+    this.camera.getWorldDirection(camFwd);
+    camFwd.y = 0;
+    return camFwd.lengthSq() > 1e-4
+      ? Math.atan2(-camFwd.x, -camFwd.z)
+      : fallbackYaw;
+  }
+
+  private refreshPlaySpawnMarker(): void {
+    if (!this.playSpawnMarker) return;
+    if (
+      !this.playSpawn ||
+      this.workspaceMode !== '3d' ||
+      this.playModeState.active
+    ) {
+      if (!this.placingPlaySpawn || this.playModeState.active || this.workspaceMode !== '3d') {
+        this.playSpawnMarker.visible = false;
+      }
+      this.setPlaySpawnMarkerPreviewMode(false);
+      return;
+    }
+    const useTerrain = this.terrain.enabled && this.workspaceMode === '3d';
+    const minGroundZ = useTerrain
+      ? sampleTerrainHeight(
+          this.playSpawn.x,
+          this.playSpawn.y,
+          this.dim.x,
+          this.dim.y,
+          this.terrain,
+          this.terrainSculptGrid
+        )
+      : 0;
+    const displayZ = Math.max(this.playSpawn.z, minGroundZ);
+    this.playSpawnMarker.position.set(
+      this.playSpawn.x,
+      displayZ,
+      -this.playSpawn.y
+    );
+    this.playSpawnMarker.rotation.y = this.playSpawn.yaw ?? 0;
+    this.setPlaySpawnMarkerPreviewMode(false);
+    this.playSpawnMarker.visible = true;
+    this.needsRender = true;
+  }
+
+  private clearPlayCheckpointGroup(): void {
+    if (!this.playCheckpointGroup) return;
+    while (this.playCheckpointGroup.children.length > 0) {
+      const child = this.playCheckpointGroup.children[0];
+      child.traverse((c) => {
+        const m = c as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        const mat = m.material;
+        if (Array.isArray(mat)) mat.forEach((mm) => mm.dispose());
+        else if (mat) mat.dispose();
+      });
+      this.playCheckpointGroup.remove(child);
+    }
+  }
+
+  private refreshPlayCheckpointMarkers(): void {
+    if (!this.playCheckpointGroup) return;
+    this.clearPlayCheckpointGroup();
+    if (this.workspaceMode !== '3d' || this.playCheckpoints.length === 0) {
+      this.playCheckpointGroup.visible = false;
+      this.needsRender = true;
+      return;
+    }
+
+    for (const cp of this.playCheckpoints) {
+      const reached =
+        this.playModeState.active && this.playVisitedCheckpointIds.has(cp.id);
+      const isCurrentActive =
+        this.playModeState.active && this.playActiveCheckpointId === cp.id;
+      const primaryColor = reached ? 0x10b981 : 0x38bdf8;
+      const accentColor = reached ? 0x34d399 : 0x7dd3fc;
+
+      const marker = new THREE.Group();
+      marker.name = `Checkpoint_${cp.id}`;
+      marker.position.set(cp.x, cp.z, -cp.y);
+      marker.rotation.y = cp.yaw ?? 0;
+
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.32, 0.4, 36),
+        new THREE.MeshBasicMaterial({
+          color: primaryColor,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: isCurrentActive ? 1 : 0.9,
+        })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.015;
+      marker.add(ring);
+
+      const disc = new THREE.Mesh(
+        new THREE.CircleGeometry(0.3, 32),
+        new THREE.MeshBasicMaterial({
+          color: accentColor,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: reached ? 0.34 : 0.2,
+        })
+      );
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.y = 0.012;
+      marker.add(disc);
+
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.032, 0.045, 1.2, 12),
+        new THREE.MeshBasicMaterial({
+          color: primaryColor,
+          transparent: true,
+          opacity: 0.65,
+        })
+      );
+      pole.position.y = 0.6;
+      marker.add(pole);
+
+      const crystal = new THREE.Mesh(
+        new THREE.OctahedronGeometry(isCurrentActive ? 0.17 : 0.14, 0),
+        new THREE.MeshBasicMaterial({
+          color: accentColor,
+          transparent: true,
+          opacity: 0.94,
+        })
+      );
+      crystal.position.y = 1.36;
+      marker.add(crystal);
+
+      marker.renderOrder = 94;
+      this.playCheckpointGroup.add(marker);
+    }
+
+    this.playCheckpointGroup.visible = true;
+    this.needsRender = true;
+  }
+
+  private buildPlayGoalMarker(): void {
+    const g = new THREE.Group();
+    g.name = 'PlayGoalMarker';
+
+    const outerRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.54, 44),
+      new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.96,
+      })
+    );
+    outerRing.rotation.x = -Math.PI / 2;
+    outerRing.position.y = 0.018;
+    g.add(outerRing);
+
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(0.4, 36),
+      new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.28,
+      })
+    );
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = 0.015;
+    g.add(disc);
+
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.24, 0.34, 2.0, 24, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.2,
+        depthWrite: false,
+      })
+    );
+    beam.position.y = 1.0;
+    g.add(beam);
+
+    const crystal = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.24, 0),
+      new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.95,
+      })
+    );
+    crystal.position.y = 1.55;
+    g.add(crystal);
+    this.playGoalCrystal = crystal;
+
+    g.renderOrder = 96;
+    g.visible = false;
+    this.playGoalMarker = g;
+    this.scene.add(g);
+  }
+
+  private refreshPlayGoalMarker(): void {
+    if (!this.playGoalMarker) return;
+    if (!this.playGoal || this.workspaceMode !== '3d') {
+      this.playGoalMarker.visible = false;
+      this.needsRender = true;
+      return;
+    }
+    this.playGoalMarker.position.set(
+      this.playGoal.x,
+      this.playGoal.z,
+      -this.playGoal.y
+    );
+    this.playGoalMarker.rotation.y = this.playGoal.yaw ?? 0;
+    this.playGoalMarker.visible = true;
+    this.needsRender = true;
+  }
+
   private showSnapMarker(worldPt: THREE.Vector3, kind: SnapKind, objName?: string): void {
     if (this.snapMarker) {
       this.snapMarker.position.copy(worldPt);
@@ -922,9 +2024,12 @@ export class SceneEngine {
     this.resizeObserver?.disconnect();
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('pointermove', this.onWindowPointerMove);
+    this.stopPlayMode(true);
+    soundEngine.stopAmbience(true);
     window.removeEventListener('pointerup', this.onWindowPointerUp);
     window.removeEventListener('pointercancel', this.onWindowPointerCancel);
     window.removeEventListener('blur', this.onWindowBlur);
+    document.removeEventListener('pointerlockchange', this.onPointerLockChange);
 
     const cv = this.renderer?.domElement;
     if (cv) {
@@ -941,6 +2046,7 @@ export class SceneEngine {
     this.borrarNotas(true);
     this.clearSegmentPreview();
     this.clearSunRayGroup();
+    this.disposeTriggerLinks();
     if (this.sunRayGroup) {
       this.scene.remove(this.sunRayGroup);
       this.sunRayGroup = null;
@@ -964,6 +2070,10 @@ export class SceneEngine {
       this.scene.remove(this.meshEditGizmoGroup);
       this.meshEditGizmoGroup = null;
     }
+    if (this.meshEditDrawPreviewGroup) {
+      this.scene.remove(this.meshEditDrawPreviewGroup);
+      this.meshEditDrawPreviewGroup = null;
+    }
     if (this.snapMarker) {
       this.snapMarker.traverse((c) => {
         const m = c as THREE.Mesh;
@@ -973,8 +2083,69 @@ export class SceneEngine {
       this.scene.remove(this.snapMarker);
       this.snapMarker = null;
     }
+    if (this.playSpawnMarker) {
+      this.playSpawnMarker.traverse((c) => {
+        const m = c as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        if (m.material) (m.material as THREE.Material).dispose();
+      });
+      this.scene.remove(this.playSpawnMarker);
+      this.playSpawnMarker = null;
+    }
+    if (this.playCheckpointGroup) {
+      this.clearPlayCheckpointGroup();
+      this.scene.remove(this.playCheckpointGroup);
+      this.playCheckpointGroup = null;
+    }
+    if (this.playGoalMarker) {
+      this.playGoalMarker.traverse((c) => {
+        const m = c as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        if (m.material) (m.material as THREE.Material).dispose();
+      });
+      this.scene.remove(this.playGoalMarker);
+      this.playGoalMarker = null;
+      this.playGoalCrystal = null;
+    }
+    if (this.playParticles) {
+      this.scene.remove(this.playParticles.mesh);
+      this.playParticles.dispose();
+      this.playParticles = null;
+    }
+    if (this.npcPathGuideGroup) {
+      this.clearNpcPathGuide();
+      this.scene.remove(this.npcPathGuideGroup);
+      this.npcPathGuideGroup = null;
+    }
+    this.disposeTerrainTextures();
+    this.disposeFloorGuidesGroup();
+    if (this.terrainBrushCursor) {
+      this.terrainBrushCursor.geometry.dispose();
+      (this.terrainBrushCursor.material as THREE.Material).dispose();
+      this.scene.remove(this.terrainBrushCursor);
+      this.terrainBrushCursor = null;
+    }
     this.objs.forEach((o) => this.liberarObjeto(o));
     this.objs = [];
+    if (this.skyMesh) {
+      this.skyMesh.geometry.dispose();
+      (this.skyMesh.material as THREE.Material).dispose();
+      this.scene.remove(this.skyMesh);
+      this.skyMesh = null;
+    }
+    if (this.starPoints) {
+      this.starPoints.geometry.dispose();
+      (this.starPoints.material as THREE.Material).dispose();
+      this.scene.remove(this.starPoints);
+      this.starPoints = null;
+    }
+    if (this.atmosphereRig) {
+      this.atmosphereRig.dispose();
+      this.scene.remove(this.atmosphereRig.group);
+      this.atmosphereRig = null;
+    }
+    this.scene.fog = null;
+    this.fogExp = null;
     if (this.envRT) {
       this.envRT.dispose();
       this.envRT = null;
@@ -999,6 +2170,74 @@ export class SceneEngine {
     this.T0 = t;
 
     let changed = this.needsRender;
+    if (this.hasAnimatedSurfaces()) {
+      this.surfaceAnimTime += dt;
+      this.stepAnimatedSurfaces(this.surfaceAnimTime);
+      changed = true;
+    }
+    if (this.hasActiveAtmosphereEffects()) {
+      if (this.isSwGl && !changed && !this.playModeState.active) {
+        this.atmosphereSwAccum += dt;
+        if (this.atmosphereSwAccum >= 0.14) {
+          this.stepAtmosphereEffects(this.atmosphereSwAccum);
+          this.atmosphereSwAccum = 0;
+          changed = true;
+        }
+      } else {
+        this.atmosphereSwAccum = 0;
+        this.stepAtmosphereEffects(dt);
+        changed = true;
+      }
+    } else if (this.atmosphereRig && this.atmosphereRig.group.visible) {
+      this.atmosphereSwAccum = 0;
+      this.stepAtmosphereEffects(0);
+    }
+    if (
+      !this.playModeState.active &&
+      this.motionPreviewUid !== null &&
+      this.motionPreviewRuntime
+    ) {
+      const pObj = this.objs.find((x) => this.uidOf(x) === this.motionPreviewUid);
+      if (pObj && pObj.motion && pObj.motion.mode !== 'none') {
+        const previewState = this.motionPreviewRuntime;
+        previewState.active = true;
+        stepObjectMotionRuntime(pObj.motion, previewState, dt);
+        const tmpPos = new THREE.Vector3();
+        const tmpQuat = new THREE.Quaternion();
+        evaluateObjectMotionTransform(pObj, pObj.motion, previewState, tmpPos, tmpQuat);
+        pObj.h.position.copy(tmpPos);
+        pObj.h.quaternion.copy(tmpQuat);
+        pObj.h.updateMatrixWorld(true);
+        changed = true;
+      } else {
+        this.motionPreviewUid = null;
+        this.motionPreviewRuntime = null;
+      }
+    }
+    if (
+      !this.playModeState.active &&
+      this.motionPreviewGroupId !== null &&
+      this.motionPreviewRuntime &&
+      this.motionPreviewGroupRest
+    ) {
+      const pGrp = this.grupos.find((g) => g.id === this.motionPreviewGroupId);
+      if (pGrp && pGrp.motion && pGrp.motion.mode !== 'none') {
+        const previewState = this.motionPreviewRuntime;
+        previewState.active = true;
+        stepObjectMotionRuntime(pGrp.motion, previewState, dt);
+        applyGroupMotionPose(this.motionPreviewGroupRest, pGrp.motion, previewState);
+        changed = true;
+      } else {
+        this.motionPreviewGroupId = null;
+        this.motionPreviewGroupRest = null;
+        this.motionPreviewRuntime = null;
+      }
+    }
+    if (!this.playModeState.active && this.npcPreviewUid !== null) {
+      if (this.stepEditorNpcPreview(dt)) {
+        changed = true;
+      }
+    }
     if (this.singleTween) {
       this.stepSingleTween(dt);
       changed = true;
@@ -1007,34 +2246,187 @@ export class SceneEngine {
       changed = true;
     }
 
-    if (this.M === 'o') {
+    if (this.playModeState.active) {
+      if (this.playGoalMarker?.visible && this.playGoalCrystal) {
+        this.playGoalCrystal.rotation.y += dt * 1.8;
+        this.playGoalCrystal.position.y = 1.55 + Math.sin(t * 0.0032) * 0.08;
+      }
+      if (!this.playModeState.paused) {
+        this.stepPlayMode(dt);
+        this.playParticles?.step(dt);
+      }
+      changed = true;
+    } else if (this.M === 'o') {
       const panned = this.panOrbit(dt);
       changed = this.controls.update() === true || panned || this.needsRender || changed;
     } else {
-      this.mover(dt);
-      changed = true;
+      const moved = this.mover(dt);
+      changed = moved || this.needsRender || changed;
     }
 
-    if (this.hl) this.hl.update();
-    this.hm.forEach((h) => h.update());
-    if (this.hmBox) {
-      const ms = this.getMarkedObjects();
-      if (ms.length >= 2) this.getObjectsBox(ms, this.hmBox.box);
-    }
-    if (this.hg && this.selG) this.gbox(this.selG, this.hg.box);
-
-    if (changed || this.M !== 'o') {
-      this.refreshGizmo();
-      if (this.meshEdit) {
-        this.refreshMeshEditOverlayScales();
+    if (!this.playModeState.active && changed) {
+      if (this.hl) this.hl.update();
+      this.hm.forEach((h) => h.update());
+      if (this.hmBox) {
+        const ms = this.getMarkedObjects();
+        if (ms.length >= 2) this.getObjectsBox(ms, this.hmBox.box);
       }
-      this.refreshStickyNotePositions();
+      if (this.hg && this.selG) this.gbox(this.selG, this.hg.box);
+    }
+
+    if (changed || this.playModeState.active) {
+      if (this.renderer.shadowMap.enabled) {
+        if (this.playModeState.active) {
+          this.playShadowCooldown -= dt;
+          if (this.shadowDirty || this.playShadowCooldown <= 0) {
+            this.renderer.shadowMap.needsUpdate = true;
+            this.shadowDirty = false;
+            this.playShadowCooldown = this.performanceMode ? 0.65 : 0.08;
+          }
+        } else if (this.shadowDirty) {
+          this.renderer.shadowMap.needsUpdate = true;
+          this.shadowDirty = false;
+        }
+      }
+      if (this.skyMesh?.visible) {
+        this.cloudAnimTime += dt;
+        const uniforms = (this.skyMesh.material as THREE.ShaderMaterial).uniforms;
+        if (uniforms?.time) uniforms.time.value = this.cloudAnimTime;
+      }
+      this.syncSkyToCamera();
+      if (!this.playModeState.active) {
+        this.refreshGizmo();
+        if (this.meshEdit) {
+          this.refreshMeshEditOverlayScales();
+        }
+        this.refreshStickyNotePositions();
+      }
       this.renderer.render(this.scene, this.camera);
-      this.emitMeasureLabels();
-      this.emitStickyNoteViews();
+      if (!this.playModeState.active) {
+        this.emitMeasureLabels();
+        this.emitStickyNoteViews();
+      }
       this.needsRender = false;
     }
   };
+
+  private createStarfieldPoints(): THREE.Points {
+    const count = 420;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    const r = 380;
+    for (let i = 0; i < count; i++) {
+      const u = rand();
+      const v = rand();
+      const theta = u * Math.PI * 2;
+      const phi = Math.acos(Math.max(0.06, v)); // upper hemisphere
+      const sinPhi = Math.sin(phi);
+      positions[i * 3] = r * sinPhi * Math.cos(theta);
+      positions[i * 3 + 1] = r * Math.cos(phi);
+      positions[i * 3 + 2] = r * sinPhi * Math.sin(theta);
+
+      const tint = rand();
+      const bright = 0.55 + rand() * 0.45;
+      if (tint < 0.2) {
+        colors[i * 3] = 0.8 * bright;
+        colors[i * 3 + 1] = 0.88 * bright;
+        colors[i * 3 + 2] = 1.0 * bright;
+      } else if (tint < 0.35) {
+        colors[i * 3] = 1.0 * bright;
+        colors[i * 3 + 1] = 0.92 * bright;
+        colors[i * 3 + 2] = 0.78 * bright;
+      } else {
+        colors[i * 3] = bright;
+        colors[i * 3 + 1] = bright;
+        colors[i * 3 + 2] = bright;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 1.6,
+      sizeAttenuation: false,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: false,
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    pts.renderOrder = -1;
+    pts.raycast = () => {};
+    return pts;
+  }
+
+  private syncSkyToCamera(): void {
+    if (!this.camera) return;
+    if (this.skyMesh?.visible) {
+      this.skyMesh.position.copy(this.camera.position);
+    }
+    if (this.starPoints?.visible) {
+      this.starPoints.position.copy(this.camera.position);
+    }
+  }
+
+  private hasActiveAtmosphereEffects(): boolean {
+    if (this.workspaceMode !== '3d' || !this.atmosphereRig) return false;
+    return (
+      this.environment.weatherEffect !== 'none' ||
+      this.environment.volumetricFogEnabled
+    );
+  }
+
+  private getAtmosphereGroundY(): number {
+    if (this.terrain.enabled && this.workspaceMode === '3d') {
+      const b = getTerrainHeightBounds(
+        this.dim.x,
+        this.dim.z,
+        this.terrain,
+        this.terrainSculptGrid
+      );
+      const avg = (b.minY + b.maxY) * 0.5;
+      return Number.isFinite(avg) ? Math.min(0, avg) * 0.45 : 0;
+    }
+    return 0;
+  }
+
+  private stepAtmosphereEffects(dt: number): void {
+    if (!this.atmosphereRig || !this.camera) return;
+    const is3D = this.workspaceMode === '3d';
+    const isDarkSky =
+      !this.environment.skyEnabled
+        ? this.theme === 'dark'
+        : this.environment.preset === 'noche';
+    const perfScale = this.isSwGl ? 0.65 : this.performanceMode ? 0.6 : 1.0;
+    const paused =
+      this.playModeState.active &&
+      (this.playModeState.paused ||
+        this.playModeState.gameOver ||
+        this.playModeState.victory);
+    const focusPos =
+      !this.playModeState.active && this.M === 'o' && this.controls
+        ? this.controls.target
+        : this.camera.position;
+    this.atmosphereRig.update(
+      dt,
+      this.camera.position,
+      focusPos,
+      this.getAtmosphereGroundY(),
+      this.environment,
+      this.lastFogColorHex,
+      is3D,
+      isDarkSky,
+      perfScale,
+      paused
+    );
+  }
 
   // ==================== Theme & Workspace ====================
 
@@ -1042,10 +2434,14 @@ export class SceneEngine {
     if (this.theme === theme) return;
     this.theme = theme;
     if (this.scene) {
-      this.scene.background = new THREE.Color(
-        theme === 'dark' ? 0x1c1c22 : 0xeef2f6
-      );
+      if (this.workspaceMode === '2d' || !this.environment.skyEnabled) {
+        this.scene.background = new THREE.Color(
+          theme === 'dark' ? 0x1c1c22 : 0xeef2f6
+        );
+      }
       this.rebuildSpace();
+      this.refreshLightingAndSunRays();
+      this.needsRender = true;
     }
   }
 
@@ -1083,10 +2479,19 @@ export class SceneEngine {
     }
     this.refresh2DMarkerScales();
     this.refreshLightingAndSunRays();
+    this.refreshPlaySpawnMarker();
+    this.refreshPlayCheckpointMarkers();
   }
 
   public rebuildSpace(): void {
     this.shadowFloorMesh = null;
+    this.horizonGroundMesh = null;
+    this.disposeTerrainTextures();
+    this.terrainMesh = null;
+    this.terrainGridLines = null;
+    if (this.terrainBrushCursor) {
+      this.terrainBrushCursor.visible = false;
+    }
     if (this.spaceGroup) {
       this.spaceGroup.traverse((c) => {
         const obj = c as THREE.Mesh | THREE.Line;
@@ -1201,6 +2606,11 @@ export class SceneEngine {
         )
       );
     } else {
+      const useTerrain = this.terrain.enabled;
+      const tBounds = useTerrain
+        ? getTerrainHeightBounds(L, W, this.terrain, this.terrainSculptGrid)
+        : { minY: 0, maxY: 0 };
+
       const fl = new THREE.Mesh(
         new THREE.BoxGeometry(L, 0.04, W),
         new THREE.MeshStandardMaterial({
@@ -1212,8 +2622,50 @@ export class SceneEngine {
           polygonOffsetUnits: 2,
         })
       );
-      fl.position.set(L / 2, -0.02, -W / 2);
+      fl.position.set(L / 2, useTerrain ? Math.min(-0.08, tBounds.minY - 0.06) : -0.02, -W / 2);
+      fl.visible = !useTerrain;
       space.add(fl);
+
+      if (useTerrain) {
+        const segs = Math.max(16, Math.min(80, Math.round(this.terrain.segments || 32)));
+        const tGeo = new THREE.PlaneGeometry(L, W, segs, segs);
+        tGeo.rotateX(-Math.PI / 2);
+        const tMat = this.buildTerrainMaterial(dark);
+        const tMesh = new THREE.Mesh(tGeo, tMat);
+        tMesh.position.set(L / 2, 0, -W / 2);
+        tMesh.receiveShadow = true;
+        tMesh.castShadow = !this.performanceMode && !this.isSwGl;
+        space.add(tMesh);
+        this.terrainMesh = tMesh;
+        this.updateTerrainMeshVertices();
+      }
+
+      const horizonGround = new THREE.Mesh(
+        new THREE.CircleGeometry(Math.max(800, Math.max(L, W) * 10), 64).rotateX(
+          -Math.PI / 2
+        ),
+        new THREE.MeshStandardMaterial({
+          color: 0x8f998a,
+          roughness: 0.96,
+          metalness: 0,
+          envMapIntensity: 0.2,
+          polygonOffset: true,
+          polygonOffsetFactor: 4,
+          polygonOffsetUnits: 4,
+        })
+      );
+      horizonGround.position.set(
+        L / 2,
+        useTerrain ? Math.min(-0.04, tBounds.minY - 0.04) : -0.005,
+        -W / 2
+      );
+      horizonGround.receiveShadow = false;
+      horizonGround.castShadow = false;
+      horizonGround.visible =
+        this.environment.skyEnabled && this.environment.groundExtension;
+      horizonGround.raycast = () => {};
+      space.add(horizonGround);
+      this.horizonGroundMesh = horizonGround;
 
       const groundSpan = Math.max(120, Math.max(L, W) * 6);
       const shadowFloor = new THREE.Mesh(
@@ -1234,26 +2686,27 @@ export class SceneEngine {
       space.add(shadowFloor);
       this.shadowFloorMesh = shadowFloor;
 
-      const P: number[] = [];
-      for (let i = 0; i <= L + 1e-9; i++) P.push(i, 0.006, 0, i, 0.006, -W);
-      for (let j = 0; j <= W + 1e-9; j++) P.push(0, 0.006, -j, L, 0.006, -j);
-      const gg = new THREE.BufferGeometry();
-      gg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-      space.add(
-        new THREE.LineSegments(
-          gg,
-          new THREE.LineBasicMaterial({ color: dark ? 0x5b5b66 : 0x94a3b8 })
-        )
+      const gridStep = Math.max(L, W) > 400 ? 5 : Math.max(L, W) > 220 ? 2 : 1;
+      const gLines = new THREE.LineSegments(
+        this.buildSpaceGridGeometry(L, W, gridStep, useTerrain),
+        new THREE.LineBasicMaterial({
+          color: dark ? 0x5b5b66 : 0x94a3b8,
+          transparent: useTerrain,
+          opacity: useTerrain ? 0.35 : 1,
+        })
       );
+      gLines.userData.editorGridHelper = true;
+      space.add(gLines);
+      this.terrainGridLines = gLines;
 
       const eg = new THREE.EdgesGeometry(new THREE.BoxGeometry(L, H, W));
       eg.translate(L / 2, H / 2, -W / 2);
-      space.add(
-        new THREE.LineSegments(
-          eg,
-          new THREE.LineBasicMaterial({ color: dark ? 0x38bdf8 : 0x0284c7 })
-        )
+      const edgeLines = new THREE.LineSegments(
+        eg,
+        new THREE.LineBasicMaterial({ color: dark ? 0x38bdf8 : 0x0284c7 })
       );
+      edgeLines.userData.editorGridHelper = true;
+      space.add(edgeLines);
 
       const a = Math.max(1, Math.max(L, W, H) / 4);
       const axes: [number, number, number, number][] = [
@@ -1266,7 +2719,9 @@ export class SceneEngine {
           new THREE.Vector3(),
           new THREE.Vector3(x, y, z),
         ]);
-        space.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: c })));
+        const axisLine = new THREE.Line(g, new THREE.LineBasicMaterial({ color: c }));
+        axisLine.userData.editorGridHelper = true;
+        space.add(axisLine);
       });
     }
 
@@ -1280,7 +2735,20 @@ export class SceneEngine {
         this.workspaceMode === '2d' ? 0.0015 : 0.02,
         -this.placementPos.y
       );
-      this.placementMarker.visible = this.M === 'o' && !this.measureMode;
+      this.placementMarker.visible = !this.measureMode && !this.playModeState.active;
+    }
+    this.rebuildFloorGuides();
+    this.refreshEditorGridsVisibility();
+    const maxSpan = Math.max(L, W, H);
+    if (this.camera) {
+      const targetFar = Math.max(2500, maxSpan * 16);
+      if (Math.abs(this.camera.far - targetFar) > 1) {
+        this.camera.far = targetFar;
+        this.camera.updateProjectionMatrix();
+      }
+    }
+    if (this.skyMesh) {
+      this.skyMesh.scale.setScalar(Math.max(800, maxSpan * 6));
     }
     this.refreshLightingAndSunRays();
     this.needsRender = true;
@@ -1288,7 +2756,7 @@ export class SceneEngine {
   }
 
   public setDimension(axis: keyof WorkspaceDim, val: number): void {
-    if (!Number.isFinite(val) || val < 0.1 || val > 100) return;
+    if (!Number.isFinite(val) || val < 0.1 || val > 1000) return;
     if (this.workspaceMode === '2d' && axis === 'z') return;
     this.dim[axis] = val;
     this.dirty = true;
@@ -1356,8 +2824,11 @@ export class SceneEngine {
   public setMarqueeMode(active: boolean): void {
     if (this.marqueeMode === active) return;
     if (active) {
-      if (this.M !== 'o') this.setCameraMode('o');
       this.pendingPlacement = null;
+      this.placingPlaySpawn = false;
+      this.placingPlayCheckpoint = false;
+      this.placingPlayGoal = false;
+      this.placingNpcWaypointUid = null;
       this.cancelSegmentMode();
       this.terminarMedicion();
       this.cancelNoteMode();
@@ -1473,9 +2944,9 @@ export class SceneEngine {
   }
 
   private shouldShowGizmo(): boolean {
-    if (this.meshEdit) return false;
+    if (this.playModeState.active || this.meshEdit) return false;
     if (!this.transformGizmoEnabled) return false;
-    if (this.M !== 'o' || this.modalPauseCount > 0 || this.kfPlayback.playing) return false;
+    if (this.modalPauseCount > 0 || this.kfPlayback.playing) return false;
     if (
       this.measureMode ||
       this.segmentMode ||
@@ -1967,25 +3438,46 @@ export class SceneEngine {
     this.ray.setFromCamera(this.m2, this.camera);
   }
 
+  private getSectionCutHitMaxY(): number | null {
+    if (!this.sectionCutEnabled || this.playModeState.active || this.workspaceMode !== '3d') {
+      return null;
+    }
+    return this.sectionCutZ + 1e-4;
+  }
+
+  private resolveHitObject(hitObj: THREE.Object3D): SceneObject | null {
+    let cur: THREE.Object3D | null = hitObj;
+    let found: SceneObject | undefined;
+    while (cur && !(found = this.objs.find((v) => v.h === cur))) {
+      cur = cur.parent;
+    }
+    return found || null;
+  }
+
   private pick(e: { clientX: number; clientY: number }): SceneObject | null {
     this.ptr(e);
-    const h = this.ray.intersectObjects(
-      this.objs.map((o) => o.h),
+    const hits = this.ray.intersectObjects(
+      this.objs.filter((o) => !this.isObjEditorHidden(o)).map((o) => o.h),
       true
-    )[0];
-    if (!h) return null;
-    let o: THREE.Object3D | null = h.object;
-    let s: SceneObject | undefined;
-    while (o && !(s = this.objs.find((v) => v.h === o))) {
-      o = o.parent;
+    );
+    if (!hits.length) return null;
+    const maxY = this.getSectionCutHitMaxY();
+    for (const h of hits) {
+      if (maxY !== null && h.point.y > maxY) continue;
+      const found = this.resolveHitObject(h.object);
+      if (found) return found;
     }
-    return s || null;
+    return null;
   }
 
   // ==================== Pointer & Keyboard Navigation ====================
 
   private onCanvasPointerMove = (e: PointerEvent) => {
-    if (this.M === 'o' && this.relocatingMeasureVertex && !this.modalPauseCount) {
+    if (this.playModeState.active) return;
+    const isLookRotating =
+      !!this.lookDrag &&
+      Math.hypot(e.clientX - this.lookDrag.x0, e.clientY - this.lookDrag.y0) >= 6;
+    if (this.relocatingMeasureVertex && !this.modalPauseCount) {
       const m = this.measurements.find((x) => x.id === this.relocatingMeasureVertex!.id);
       if (m) {
         const pt = this.pickMeasureVertexTarget(
@@ -2003,31 +3495,43 @@ export class SceneEngine {
       return;
     }
     if (
-      this.M === 'o' &&
+      !this.modalPauseCount &&
+      this.workspaceMode === '3d' &&
+      this.terrain.enabled &&
+      this.terrainBrushMode !== 'none' &&
+      !this.terrainBrushDragging &&
+      !isLookRotating
+    ) {
+      this.updateTerrainBrushCursor(e);
+    } else if (this.terrainBrushCursor && !this.terrainBrushDragging) {
+      this.terrainBrushCursor.visible = false;
+    }
+    if (
       !this.modalPauseCount &&
       !this.drag &&
       !this.dragMeasure &&
       !this.dragNotePin &&
       !this.measureMode &&
-      this.placementMarker
+      !isLookRotating &&
+      this.placementMarker &&
+      !(this.terrain.enabled && this.terrainBrushMode !== 'none')
     ) {
       this.actualizarCursor(e);
     }
-    if (this.M === 'o' && this.measureMode && !this.modalPauseCount) {
+    if (this.measureMode && !this.modalPauseCount && !isLookRotating) {
       this.actualizarMedicionPreview(e);
     }
     if (
-      this.M === 'o' &&
       this.meshEdit &&
       !this.modalPauseCount &&
       !this.meshEditDrag &&
+      !isLookRotating &&
       this.renderer
     ) {
       this.handleMeshEditPointerMove(e);
       return;
     }
     if (
-      this.M === 'o' &&
       !this.modalPauseCount &&
       !this.drag &&
       !this.gizmoDrag &&
@@ -2038,6 +3542,7 @@ export class SceneEngine {
       !this.pendingPlacement &&
       !this.noteMode &&
       !this.relocatingMeasureVertex &&
+      !isLookRotating &&
       this.renderer
     ) {
       const hitGizmo = this.shouldShowGizmo() ? this.pickGizmoHandle(e) : null;
@@ -2091,55 +3596,95 @@ export class SceneEngine {
   };
 
   private onCanvasPointerDownCapture = (e: PointerEvent) => {
-    if (this.M === 'o' && this.relocatingMeasureVertex) {
+    if (this.playModeState.active) {
       e.stopImmediatePropagation();
       e.preventDefault();
-      const rel = this.relocatingMeasureVertex;
-      const m = this.measurements.find((x) => x.id === rel.id);
-      if (m) {
-        const pt = this.pickMeasureVertexTarget(e, m, rel.vertexIdx, null);
-        if (pt) {
-          this.applyMeasureVertexWorld(m, rel.vertexIdx, pt);
-          this.dirty = true;
-          this.commit();
-          this.planAutoSave();
-          this.emitMeasureLabels();
+      if (
+        !this.playModeState.paused &&
+        !this.playActiveDialogue &&
+        !this.modalPauseCount
+      ) {
+        this.lookDrag = {
+          id: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          x0: e.clientX,
+          y0: e.clientY,
+        };
+        try {
+          this.renderer.domElement.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        if (document.pointerLockElement !== this.renderer.domElement) {
+          try {
+            const req = this.renderer.domElement.requestPointerLock?.() as
+              | Promise<void>
+              | undefined;
+            if (req && typeof req.catch === 'function') {
+              req.catch(() => {});
+            }
+          } catch {
+            // Pointer lock may be blocked in some iframes; drag look still works
+          }
         }
       }
-      this.relocatingMeasureVertex = null;
-      this.hideSnapMarker();
-      this.callbacks.onPlacementTagChange({ visible: false, x: 0, y: 0, text: '' });
-      this.emitState();
       return;
     }
-    if (this.M === 'o' && this.segmentMode) {
-      e.stopImmediatePropagation();
-      e.preventDefault();
-      this.registrarPuntoSegmento(e);
-      return;
-    }
-    if (this.M === 'o' && this.pendingPlacement) {
-      e.stopImmediatePropagation();
-      e.preventDefault();
-      this.actualizarCursor(e);
-      this.colocarEnCursor();
-      return;
-    }
-    if (this.M === 'o' && this.noteMode) {
-      e.stopImmediatePropagation();
-      e.preventDefault();
-      this.colocarNotaEnEvento(e);
-      return;
-    }
-    if (this.M === 'o' && this.measureMode) {
-      e.stopImmediatePropagation();
-      e.preventDefault();
-      this.registrarPuntoMedicion(e);
-      return;
-    }
-    if (this.M === 'c' || this.modalPauseCount > 0) return;
+    if (this.modalPauseCount > 0) return;
 
-    if (this.M === 'o' && e.button === 0 && this.marqueeMode) {
+    if (
+      this.workspaceMode === '3d' &&
+      this.terrain.enabled &&
+      this.terrainBrushMode !== 'none' &&
+      e.button === 0 &&
+      !e.altKey
+    ) {
+      const hit = this.pickTerrainSurfacePoint(e);
+      if (hit) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        const flattenY = hit.z;
+        this.terrainBrushDragging = { pointerId: e.pointerId, flattenY, changed: false };
+        this.controls.enabled = false;
+        try {
+          this.renderer.domElement.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        const didEdit = applyTerrainBrushStroke(
+          this.terrainSculptGrid,
+          this.terrain.sculptRes,
+          hit.x,
+          hit.y,
+          this.dim.x,
+          this.dim.y,
+          this.terrain,
+          this.terrainBrushMode,
+          this.terrainBrushRadius,
+          this.terrainBrushStrength,
+          flattenY
+        );
+        if (didEdit) {
+          this.terrainBrushDragging.changed = true;
+          this.refreshTerrainDeformationFast(false);
+        }
+        this.updateTerrainBrushCursor(e);
+        return;
+      }
+    }
+
+    if (this.M !== 'o') {
+      if (e.button === 0 && this.hasActiveCanvasClickTool()) {
+        this.pendingWalkToolClick = { id: e.pointerId, x0: e.clientX, y0: e.clientY };
+        return;
+      }
+      if (e.button !== 0) return;
+    } else if (this.executeCanvasClickTool(e)) {
+      return;
+    }
+
+    if (e.button === 0 && this.marqueeMode) {
       e.stopImmediatePropagation();
       e.preventDefault();
       const rect = this.renderer.domElement.getBoundingClientRect();
@@ -2158,7 +3703,7 @@ export class SceneEngine {
       return;
     }
 
-    if (this.M === 'o' && e.button === 0 && this.meshEdit) {
+    if (e.button === 0 && this.meshEdit) {
       const hitEditGizmo = this.pickMeshEditGizmoHandle(e);
       if (hitEditGizmo) {
         e.stopImmediatePropagation();
@@ -2172,11 +3717,11 @@ export class SceneEngine {
         y: e.clientY,
         additive: e.shiftKey || e.ctrlKey || e.metaKey,
       };
-      // Leave OrbitControls enabled so user can orbit/zoom freely anywhere on the canvas!
+      // Leave OrbitControls / lookDrag enabled so user can orbit or look around freely!
       return;
     }
 
-    if (this.M === 'o' && e.button === 0) {
+    if (e.button === 0) {
       if (this.shouldShowGizmo()) {
         const hitGizmo = this.pickGizmoHandle(e);
         const targetSet = hitGizmo ? this.getGizmoTargetSet() : null;
@@ -2361,6 +3906,18 @@ export class SceneEngine {
     }
     this.emptyClickStart = null;
 
+    if (this.M !== 'o') {
+      // In Walk/Fly modes, only drag immediately when pressing directly on an already-selected item (without Alt/Ctrl);
+      // dragging walls/unselected objects rotates camera look, and clicking (< 6px) selects them cleanly.
+      const isAlreadySelected =
+        s === this.sel ||
+        (!!this.selG && s.g === this.selG) ||
+        (this.marc.size >= 2 && this.marc.has(s));
+      if (!isAlreadySelected || e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
+    }
+
     if (e.ctrlKey || e.metaKey) {
       e.stopImmediatePropagation();
       e.preventDefault();
@@ -2428,8 +3985,165 @@ export class SceneEngine {
     this.controls.enabled = false;
   };
 
+  private hasActiveCanvasClickTool(): boolean {
+    return !!(
+      this.relocatingMeasureVertex ||
+      this.segmentMode ||
+      this.placingPlaySpawn ||
+      this.placingPlayCheckpoint ||
+      this.placingPlayGoal ||
+      this.placingNpcWaypointUid !== null ||
+      this.pendingPlacement ||
+      this.noteMode ||
+      this.measureMode
+    );
+  }
+
+  private executeCanvasClickTool(e: PointerEvent): boolean {
+    if (this.relocatingMeasureVertex) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      const rel = this.relocatingMeasureVertex;
+      const m = this.measurements.find((x) => x.id === rel.id);
+      if (m) {
+        const pt = this.pickMeasureVertexTarget(e, m, rel.vertexIdx, null);
+        if (pt) {
+          this.applyMeasureVertexWorld(m, rel.vertexIdx, pt);
+          this.dirty = true;
+          this.commit();
+          this.planAutoSave();
+          this.emitMeasureLabels();
+        }
+      }
+      this.relocatingMeasureVertex = null;
+      this.hideSnapMarker();
+      this.callbacks.onPlacementTagChange({ visible: false, x: 0, y: 0, text: '' });
+      this.emitState();
+      return true;
+    }
+    if (this.segmentMode) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      this.registrarPuntoSegmento(e);
+      return true;
+    }
+    if (this.placingPlaySpawn) {
+      // Allow right-click / middle-click to orbit or pan before placing spawn
+      if (e.button !== 0) return false;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      const updated = this.actualizarCursor(e);
+      if (!updated) {
+        this.callbacks.onToast(
+          'warning',
+          'Hacé clic sobre el piso, terreno o una plataforma válida para ubicar el inicio.'
+        );
+        return true;
+      }
+      const yaw = this.computePlacementYawFromCamera(this.playSpawn?.yaw ?? 0);
+      this.placingPlaySpawn = false;
+      this.setPlaySpawn(this.placementCursor3D, yaw);
+      this.hideSnapMarker();
+      this.callbacks.onPlacementTagChange({ visible: false, x: 0, y: 0, text: '' });
+      this.emitState();
+      this.callbacks.onToast(
+        'success',
+        `Inicio del jugador ubicado en (${fmt(this.placementCursor3D.x)}, ${fmt(
+          this.placementCursor3D.y
+        )}, ${fmt(this.placementCursor3D.z)} m).`
+      );
+      return true;
+    }
+    if (this.placingPlayCheckpoint) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      this.actualizarCursor(e);
+      const camFwd = new THREE.Vector3();
+      this.camera.getWorldDirection(camFwd);
+      camFwd.y = 0;
+      const yaw =
+        camFwd.lengthSq() > 1e-4 ? Math.atan2(-camFwd.x, -camFwd.z) : 0;
+      const added = this.addPlayCheckpoint(this.placementCursor3D, yaw);
+      this.placingPlayCheckpoint = false;
+      this.hideSnapMarker();
+      this.callbacks.onPlacementTagChange({ visible: false, x: 0, y: 0, text: '' });
+      this.emitState();
+      if (added) {
+        this.callbacks.onToast(
+          'success',
+          `Punto de control "${added.name}" guardado en (${fmt(added.x)}, ${fmt(
+            added.y
+          )}, ${fmt(added.z)} m).`
+        );
+      }
+      return true;
+    }
+    if (this.placingPlayGoal) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      this.actualizarCursor(e);
+      const camFwd = new THREE.Vector3();
+      this.camera.getWorldDirection(camFwd);
+      camFwd.y = 0;
+      const yaw =
+        camFwd.lengthSq() > 1e-4 ? Math.atan2(-camFwd.x, -camFwd.z) : 0;
+      this.setPlayGoal(this.placementCursor3D, yaw);
+      this.placingPlayGoal = false;
+      this.hideSnapMarker();
+      this.callbacks.onPlacementTagChange({ visible: false, x: 0, y: 0, text: '' });
+      this.emitState();
+      this.callbacks.onToast(
+        'success',
+        `Meta del nivel ubicada en (${fmt(this.placementCursor3D.x)}, ${fmt(
+          this.placementCursor3D.y
+        )}, ${fmt(this.placementCursor3D.z)} m).`
+      );
+      return true;
+    }
+    if (e.button === 0 && this.placingNpcWaypointUid !== null) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      this.actualizarCursor(e);
+      this.appendNpcWaypointAt(this.placementCursor3D);
+      return true;
+    }
+    if (e.button === 0 && this.pendingPlacement) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      this.actualizarCursor(e);
+      this.colocarEnCursor();
+      return true;
+    }
+    if (this.noteMode) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      this.colocarNotaEnEvento(e);
+      return true;
+    }
+    if (this.measureMode) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      this.registrarPuntoMedicion(e);
+      return true;
+    }
+    return false;
+  }
+
   private onCanvasPointerDownLook = (e: PointerEvent) => {
-    if (this.M === 'o' || this.drag || this.lookDrag) return;
+    if (
+      this.playModeState.active ||
+      this.M === 'o' ||
+      this.modalPauseCount > 0 ||
+      this.drag ||
+      this.gizmoDrag ||
+      this.marqueeDrag ||
+      this.dragMeasure ||
+      this.dragNotePin ||
+      this.meshEditDrag ||
+      this.lookDrag
+    ) {
+      return;
+    }
     this.lookDrag = {
       id: e.pointerId,
       x: e.clientX,
@@ -2441,6 +4155,30 @@ export class SceneEngine {
   };
 
   private onWindowPointerMove = (e: PointerEvent) => {
+    if (this.terrainBrushDragging && e.pointerId === this.terrainBrushDragging.pointerId) {
+      const hit = this.pickTerrainSurfacePoint(e);
+      if (hit) {
+        const didEdit = applyTerrainBrushStroke(
+          this.terrainSculptGrid,
+          this.terrain.sculptRes,
+          hit.x,
+          hit.y,
+          this.dim.x,
+          this.dim.y,
+          this.terrain,
+          this.terrainBrushMode,
+          this.terrainBrushRadius,
+          this.terrainBrushStrength,
+          this.terrainBrushDragging.flattenY
+        );
+        if (didEdit) {
+          this.terrainBrushDragging.changed = true;
+          this.refreshTerrainDeformationFast(false);
+        }
+        this.updateTerrainBrushCursor(e);
+      }
+      return;
+    }
     if (this.marqueeDrag && e.pointerId === this.marqueeDrag.pointerId) {
       const rect = this.renderer.domElement.getBoundingClientRect();
       this.marqueeDrag.curX = clamp(e.clientX - rect.left, 0, rect.width);
@@ -2461,6 +4199,26 @@ export class SceneEngine {
           height,
           count: hits.length,
         });
+      }
+      return;
+    }
+    if (this.playModeState.active) {
+      if (!this.playModeState.paused && !this.modalPauseCount) {
+        if (document.pointerLockElement === this.renderer?.domElement) {
+          const mx = clamp(e.movementX || 0, -120, 120);
+          const my = clamp(e.movementY || 0, -120, 120);
+          if (mx !== 0 || my !== 0) {
+            this.yaw -= mx * 0.0024;
+            this.pitch = clamp(this.pitch - my * 0.0024, -1.45, 1.45);
+          }
+        } else if (this.lookDrag && e.pointerId === this.lookDrag.id) {
+          const dx = e.clientX - this.lookDrag.x;
+          const dy = e.clientY - this.lookDrag.y;
+          this.yaw -= dx * 0.0042;
+          this.pitch = clamp(this.pitch - dy * 0.0042, -1.45, 1.45);
+          this.lookDrag.x = e.clientX;
+          this.lookDrag.y = e.clientY;
+        }
       }
       return;
     }
@@ -2742,6 +4500,8 @@ export class SceneEngine {
     if (this.drag) {
       this.ptr(e);
       if (!this.ray.ray.intersectPlane(this.pl, this.pt)) return;
+      const maxDragRange = Math.max(120, Math.max(this.dim.x, this.dim.y) * 1.5);
+      if (this.pt.distanceTo(this.camera.position) > maxDragRange) return;
       const sn = (v: number) => (this.paso ? Math.round(v / this.paso) * this.paso : v);
       const rawNx = this.pt.x + this.off.x;
       const rawNy = -(this.pt.z + this.off.z);
@@ -2790,6 +4550,20 @@ export class SceneEngine {
   };
 
   private onWindowPointerUp = (e: PointerEvent) => {
+    if (this.terrainBrushDragging && e.pointerId === this.terrainBrushDragging.pointerId) {
+      const changed = this.terrainBrushDragging.changed;
+      this.terrainBrushDragging = null;
+      this.controls.enabled = this.M === 'o';
+      if (changed) {
+        this.terrain.sculptOffsets = encodeSculptOffsets(this.terrainSculptGrid);
+        this.refreshTerrainDeformationFast(true);
+        this.dirty = true;
+        this.commit();
+        this.planAutoSave();
+        this.emitState();
+      }
+      return;
+    }
     if (this.marqueeDrag && e.pointerId === this.marqueeDrag.pointerId) {
       const md = this.marqueeDrag;
       this.marqueeDrag = null;
@@ -2891,8 +4665,11 @@ export class SceneEngine {
     if (this.meshEditClickPending && e.pointerId === this.meshEditClickPending.pointerId) {
       const cp = this.meshEditClickPending;
       this.meshEditClickPending = null;
+      if (this.lookDrag && e.pointerId === this.lookDrag.id) {
+        this.lookDrag = null;
+      }
       const mv = Math.hypot(e.clientX - cp.x, e.clientY - cp.y);
-      if (mv < 5 && this.meshEdit && this.M === 'o' && !this.modalPauseCount) {
+      if (mv < 5 && this.meshEdit && !this.modalPauseCount) {
         this.handleMeshEditClickSelect(e, cp.additive);
       }
       return;
@@ -2968,12 +4745,76 @@ export class SceneEngine {
         this.elegir(null);
       }
     }
+    if (this.pendingWalkToolClick && e.pointerId === this.pendingWalkToolClick.id) {
+      const wt = this.pendingWalkToolClick;
+      this.pendingWalkToolClick = null;
+      if (this.lookDrag && e.pointerId === this.lookDrag.id) {
+        this.lookDrag = null;
+      }
+      const mv = Math.hypot(e.clientX - wt.x0, e.clientY - wt.y0);
+      if (mv < 6 && !this.playModeState.active && !this.modalPauseCount) {
+        this.executeCanvasClickTool(e);
+      }
+    }
     if (this.lookDrag && e.pointerId === this.lookDrag.id) {
       const mv = Math.hypot(e.clientX - this.lookDrag.x0, e.clientY - this.lookDrag.y0);
       this.lookDrag = null;
-      if (mv < 6 && this.M === 'c' && !this.modalPauseCount) {
-        const s = this.pick(e);
-        if (s) this.elegir(s, null, { expandNotes: true });
+      if (
+        this.playModeState.active &&
+        !this.playModeState.paused &&
+        !this.playModeState.gameOver &&
+        !this.playModeState.victory &&
+        !this.playActiveDialogue &&
+        !this.modalPauseCount &&
+        mv < 6 &&
+        e.button === 0
+      ) {
+        if (this.playRtsBuildActive || this.playRtsAimTarget) {
+          soundEngine.unlock();
+          this.triggerPlayPrimaryAction();
+        }
+      } else if (
+        !this.playModeState.active &&
+        mv < 6 &&
+        this.M !== 'o' &&
+        !this.modalPauseCount &&
+        e.button === 0
+      ) {
+        const hitLine = this.pickMeasureLine(e);
+        if (hitLine) {
+          this.selectMeasure(hitLine.id, null);
+        } else {
+          const s = this.pick(e);
+          if (s) {
+            if (e.ctrlKey || e.metaKey) {
+              const prim = !this.marc.size && this.sel;
+              if (prim && this.sel) this.marc.add(this.sel);
+              if (!(prim && s === this.sel)) {
+                if (this.marc.has(s)) this.marc.delete(s);
+                else this.marc.add(s);
+              }
+              this.resetMarcTransient();
+              this.marcVis();
+              if (this.marc.size >= 2 && (this.sel || this.selG)) {
+                this.elegir(null);
+              } else {
+                this.emitState();
+              }
+            } else {
+              if (this.marc.size) {
+                this.marc.clear();
+                this.resetMarcTransient();
+                this.marcVis();
+              }
+              this.elegir(s, null, { expandNotes: true });
+            }
+          } else {
+            if (this.marc.size) this.clearMarked();
+            if (this.selectedMeasureId) this.selectMeasure(null);
+            if (this.selectedNoteId) this.selectNote(null);
+            this.elegir(null);
+          }
+        }
       }
     }
     if (this.drag) {
@@ -2989,6 +4830,7 @@ export class SceneEngine {
   private onWindowPointerCancel = () => {
     this.emptyClickStart = null;
     this.lookDrag = null;
+    this.pendingWalkToolClick = null;
     if (this.marqueeDrag) {
       this.marqueeDrag = null;
       this.callbacks.onSelectionBoxChange?.({
@@ -3038,6 +4880,7 @@ export class SceneEngine {
     this.K = {};
     this.orbitK = {};
     this.emptyClickStart = null;
+    this.pendingWalkToolClick = null;
     this.meshEditClickPending = null;
     if (this.meshEditDrag) {
       this.cancelMeshEditGizmoDrag();
@@ -3120,7 +4963,8 @@ export class SceneEngine {
 
     const dist = this.camera.position.distanceTo(this.controls.target);
     const minSpeed = this.workspaceMode === '2d' ? 0.06 : 1.5;
-    const speed = clamp(dist * 0.85, minSpeed, 16) * (this.orbitK.sh ? 2 : 1) * dt;
+    const maxPan = Math.max(16, Math.max(this.dim.x, this.dim.y) * 0.8);
+    const speed = clamp(dist * 0.85, minSpeed, maxPan) * (this.orbitK.sh ? 2 : 1) * dt;
     move.multiplyScalar(speed);
 
     this.camera.position.add(move);
@@ -3135,10 +4979,11 @@ export class SceneEngine {
     az: number,
     dist: number
   ): boolean {
+    const feetY = Math.max(0, p.y - this.eye);
     this._d.set(ax, 0, az);
     this.rc.near = 0;
     this.rc.far = dist + RAD;
-    for (const y of [0.2, this.eye * 0.5, this.eye - 0.1]) {
+    for (const y of [feetY + 0.25, feetY + this.eye * 0.5, feetY + this.eye - 0.1]) {
       for (const l of [-0.7 * RAD, 0, 0.7 * RAD]) {
         this._o.set(p.x + (az ? l : 0), y, p.z + (ax ? l : 0));
         this.rc.set(this._o, this._d);
@@ -3148,7 +4993,23 @@ export class SceneEngine {
     return false;
   }
 
-  private mover(dt: number): void {
+  private getWalkFloorY(wx: number, wz: number, currentFeetY: number): number {
+    const solids = this.objs
+      .filter((o) => o.col && o.tipo !== 'Punto' && o.tipo !== 'Segmento' && !o.isTriggerZone)
+      .map((o) => o.h);
+    if (!solids.length) return 0;
+    const startY = Math.max(0, currentFeetY) + 0.55;
+    this._o.set(wx, startY, wz);
+    this._d.set(0, -1, 0);
+    this.rc.near = 0;
+    this.rc.far = startY + 0.2;
+    this.rc.set(this._o, this._d);
+    const hits = this.rc.intersectObjects(solids, true);
+    if (!hits.length) return 0;
+    return Math.max(0, hits[0].point.y);
+  }
+
+  private mover(dt: number): boolean {
     const sp =
       (this.M === 'c' ? 1.6 : 2 + this.camera.position.y * 0.5) *
       (this.K.sh ? 2 : 1) *
@@ -3156,6 +5017,11 @@ export class SceneEngine {
     const f = (this.K.w ? 1 : 0) - (this.K.s ? 1 : 0);
     const r = (this.K.d ? 1 : 0) - (this.K.a ? 1 : 0);
     const p = this.camera.position;
+    const prevX = p.x;
+    const prevY = p.y;
+    const prevZ = p.z;
+    const prevRx = this.camera.rotation.x;
+    const prevRy = this.camera.rotation.y;
 
     if (f || r) {
       const sy = Math.sin(this.yaw);
@@ -3168,7 +5034,7 @@ export class SceneEngine {
       const cl = this.M === 'c' ? this.objs.filter((o) => o.col).map((o) => o.h) : [];
 
       if (cl.length) {
-        cl.forEach((h) => h.updateMatrixWorld(true));
+        cl.forEach((h) => h.updateMatrixWorld(false));
         if (mx && !this.choca(cl, p, Math.sign(mx), 0, Math.abs(mx))) p.x += mx;
         if (mz && !this.choca(cl, p, 0, Math.sign(mz), Math.abs(mz))) p.z += mz;
       } else {
@@ -3178,15 +5044,6536 @@ export class SceneEngine {
     }
 
     if (this.M === 'v') {
-      p.y = clamp(p.y + ((this.K.up ? 1 : 0) - (this.K.dn ? 1 : 0)) * sp, 0.3, 60);
+      if (this.K.up || this.K.dn) {
+        p.y = clamp(
+          p.y + ((this.K.up ? 1 : 0) - (this.K.dn ? 1 : 0)) * sp,
+          0.3,
+          Math.max(60, this.dim.z + 40)
+        );
+      }
     } else {
       const { x: L, y: W } = this.dim;
       const m = Math.min(0.25, L / 2, W / 2);
       p.x = clamp(p.x, m, L - m);
       p.z = clamp(p.z, -W + m, -m);
-      p.y = this.eye;
+      const maxWalkY = Math.max(60, this.dim.z + 20);
+      if (this.K.up || this.K.dn) {
+        p.y = clamp(
+          p.y + ((this.K.up ? 1 : 0) - (this.K.dn ? 1 : 0)) * sp * 1.6,
+          this.eye,
+          maxWalkY
+        );
+      } else if (f || r || Math.abs(p.x - prevX) > 1e-4 || Math.abs(p.z - prevZ) > 1e-4) {
+        const feetY = Math.max(0, p.y - this.eye);
+        const floorY = this.getWalkFloorY(p.x, p.z, feetY);
+        const targetY = clamp(floorY + this.eye, this.eye, maxWalkY);
+        if (p.y > targetY + 1e-4) {
+          p.y = Math.max(targetY, p.y - Math.max(4, (p.y - targetY) * 8) * dt);
+        } else if (p.y < targetY - 1e-4) {
+          p.y = Math.min(targetY, p.y + Math.max(4, (targetY - p.y) * 12) * dt);
+        } else {
+          p.y = targetY;
+        }
+      }
     }
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    return (
+      Math.abs(p.x - prevX) > 1e-4 ||
+      Math.abs(p.y - prevY) > 1e-4 ||
+      Math.abs(p.z - prevZ) > 1e-4 ||
+      Math.abs(this.camera.rotation.x - prevRx) > 1e-5 ||
+      Math.abs(this.camera.rotation.y - prevRy) > 1e-5
+    );
+  }
+
+  // ==================== Play Mode (Physics + Player Controller) ====================
+
+  private onPointerLockChange = () => {
+    const locked =
+      !!this.renderer && document.pointerLockElement === this.renderer.domElement;
+    if (this.playModeState.pointerLocked !== locked) {
+      this.playModeState.pointerLocked = locked;
+      if (this.playModeState.active) {
+        this.emitState();
+      }
+    }
+  };
+
+  private blurActiveUiElement(): void {
+    if (typeof document === 'undefined') return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body) {
+      active.blur();
+    }
+  }
+
+  public isPlayModeActive(): boolean {
+    return this.playModeState.active;
+  }
+
+  public startPlacePlaySpawn(): void {
+    if (this.workspaceMode === '2d' || this.playModeState.active) return;
+    if (this.measureMode) this.terminarMedicion();
+    if (this.segmentMode) this.cancelSegmentMode();
+    if (this.noteMode) this.noteMode = false;
+    if (this.marqueeMode) this.setMarqueeMode(false);
+    if (this.pendingPlacement) this.pendingPlacement = null;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
+    if (this.placingNpcWaypointUid !== null) this.placingNpcWaypointUid = null;
+    if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
+    if (this.terrainBrushMode !== 'none') {
+      this.terrainBrushMode = 'none';
+      if (this.terrainBrushCursor) this.terrainBrushCursor.visible = false;
+    }
+    this.placingPlaySpawn = true;
+    this.setPlaySpawnMarkerPreviewMode(true);
+    this.emitState();
+  }
+
+  public cancelPlacePlaySpawn(): void {
+    if (!this.placingPlaySpawn) return;
+    this.placingPlaySpawn = false;
+    this.refreshPlaySpawnMarker();
+    this.hideSnapMarker();
+    this.callbacks.onPlacementTagChange({ visible: false, x: 0, y: 0, text: '' });
+    this.emitState();
+  }
+
+  public togglePlacePlaySpawn(): void {
+    if (this.placingPlaySpawn) this.cancelPlacePlaySpawn();
+    else this.startPlacePlaySpawn();
+  }
+
+  public setPlaySpawn(coords: Vec3, yaw?: number): void {
+    const useTerrain = this.terrain.enabled && this.workspaceMode === '3d';
+    const minY = useTerrain ? (this.getPlayWorldBounds().minY ?? 0) : 0;
+    const x = clamp(coords.x, 0, this.dim.x);
+    const y = clamp(coords.y, 0, this.dim.y);
+    const z = Math.max(minY, coords.z);
+    this.playSpawn = {
+      x: +x.toFixed(4),
+      y: +y.toFixed(4),
+      z: +z.toFixed(4),
+      ...(typeof yaw === 'number' && Number.isFinite(yaw)
+        ? { yaw: +yaw.toFixed(4) }
+        : {}),
+    };
+    this.refreshPlaySpawnMarker();
+    this.dirty = true;
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public clearPlaySpawn(): void {
+    if (!this.playSpawn) return;
+    this.playSpawn = null;
+    this.refreshPlaySpawnMarker();
+    this.dirty = true;
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+    this.callbacks.onToast(
+      'info',
+      'Inicio personalizado quitado. Se usará el punto de inicio automático.'
+    );
+  }
+
+  public startPlacePlayCheckpoint(): void {
+    if (this.workspaceMode === '2d' || this.playModeState.active) return;
+    if (this.measureMode) this.terminarMedicion();
+    if (this.segmentMode) this.cancelSegmentMode();
+    if (this.noteMode) this.noteMode = false;
+    if (this.marqueeMode) this.setMarqueeMode(false);
+    if (this.pendingPlacement) this.pendingPlacement = null;
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
+    if (this.placingNpcWaypointUid !== null) this.placingNpcWaypointUid = null;
+    if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
+    this.placingPlayCheckpoint = true;
+    this.emitState();
+  }
+
+  public cancelPlacePlayCheckpoint(): void {
+    if (!this.placingPlayCheckpoint) return;
+    this.placingPlayCheckpoint = false;
+    this.hideSnapMarker();
+    this.callbacks.onPlacementTagChange({ visible: false, x: 0, y: 0, text: '' });
+    this.emitState();
+  }
+
+  public togglePlacePlayCheckpoint(): void {
+    if (this.placingPlayCheckpoint) this.cancelPlacePlayCheckpoint();
+    else this.startPlacePlayCheckpoint();
+  }
+
+  public startPlacePlayGoal(): void {
+    if (this.workspaceMode === '2d' || this.playModeState.active) return;
+    if (this.measureMode) this.terminarMedicion();
+    if (this.segmentMode) this.cancelSegmentMode();
+    if (this.noteMode) this.noteMode = false;
+    if (this.marqueeMode) this.setMarqueeMode(false);
+    if (this.pendingPlacement) this.pendingPlacement = null;
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingNpcWaypointUid !== null) this.placingNpcWaypointUid = null;
+    if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
+    this.placingPlayGoal = true;
+    this.emitState();
+  }
+
+  public cancelPlacePlayGoal(): void {
+    if (!this.placingPlayGoal) return;
+    this.placingPlayGoal = false;
+    this.hideSnapMarker();
+    this.callbacks.onPlacementTagChange({ visible: false, x: 0, y: 0, text: '' });
+    this.emitState();
+  }
+
+  public togglePlacePlayGoal(): void {
+    if (this.placingPlayGoal) this.cancelPlacePlayGoal();
+    else this.startPlacePlayGoal();
+  }
+
+  public setPlayGoal(coords: Vec3, yaw?: number): void {
+    this.playGoal = {
+      x: +coords.x.toFixed(4),
+      y: +coords.y.toFixed(4),
+      z: +Math.max(0, coords.z).toFixed(4),
+      ...(typeof yaw === 'number' && Number.isFinite(yaw)
+        ? { yaw: +yaw.toFixed(4) }
+        : {}),
+    };
+    this.refreshPlayGoalMarker();
+    this.dirty = true;
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public clearPlayGoal(): void {
+    if (!this.playGoal) return;
+    this.playGoal = null;
+    this.refreshPlayGoalMarker();
+    this.dirty = true;
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+    this.callbacks.onToast('info', 'Meta del nivel quitada.');
+  }
+
+  public addPlayCheckpoint(
+    coords: Vec3,
+    yaw?: number,
+    customName?: string
+  ): PlayCheckpointConfig | null {
+    if (this.playCheckpoints.length >= 50) {
+      this.callbacks.onToast('warning', 'Máximo de 50 puntos de control por escena.');
+      return null;
+    }
+    const idx = this.playCheckpoints.length + 1;
+    const cp: PlayCheckpointConfig = {
+      id: `cp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      name: (customName || `Punto ${idx}`).slice(0, 40),
+      x: +coords.x.toFixed(4),
+      y: +coords.y.toFixed(4),
+      z: +Math.max(0, coords.z).toFixed(4),
+      ...(typeof yaw === 'number' && Number.isFinite(yaw)
+        ? { yaw: +yaw.toFixed(4) }
+        : {}),
+    };
+    this.playCheckpoints.push(cp);
+    this.refreshPlayCheckpointMarkers();
+    this.dirty = true;
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+    return cp;
+  }
+
+  public removePlayCheckpoint(id: string): void {
+    const next = this.playCheckpoints.filter((c) => c.id !== id);
+    if (next.length === this.playCheckpoints.length) return;
+    this.playCheckpoints = next;
+    this.refreshPlayCheckpointMarkers();
+    this.dirty = true;
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public clearPlayCheckpoints(): void {
+    if (this.playCheckpoints.length === 0) return;
+    this.playCheckpoints = [];
+    this.refreshPlayCheckpointMarkers();
+    this.dirty = true;
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+    this.callbacks.onToast('info', 'Se quitaron todos los puntos de control.');
+  }
+
+  public setPlayMaxLives(lives: number): void {
+    const next = Math.round(clamp(lives, 1, 5));
+    if (next === this.playMaxLives) return;
+    this.playMaxLives = next;
+    if (!this.playModeState.active) {
+      this.playModeState.maxLives = next;
+      this.playModeState.lives = next;
+    }
+    this.dirty = true;
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public setPlayHud(patch: Partial<PlayHudConfig>): void {
+    const next = normalizePlayHudConfig({
+      ...this.playHud,
+      ...patch,
+      variables: patch.variables ?? this.playHud.variables,
+      quests: patch.quests ?? this.playHud.quests,
+    });
+    if (JSON.stringify(next) === JSON.stringify(this.playHud)) return;
+    this.playHud = next;
+    if (!this.playModeState.active) {
+      this.playModeState.hudConfig = clonePlayHudConfig(this.playHud);
+      this.playModeState.timerMode = this.playHud.timerMode;
+      this.playModeState.timerRemainingSec = this.playHud.timerStartSec;
+      this.playModeState.variables = this.buildPlayVariableViews();
+      this.playModeState.quests = this.buildPlayQuestViews(false);
+    }
+    this.dirty = true;
+    this.scheduleCommit();
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public addPlayVariable(): void {
+    if (this.playHud.variables.length >= 12) return;
+    const def = makeDefaultPlayVariable(this.playHud.variables.map((v) => v.name));
+    this.playHud = {
+      ...this.playHud,
+      variables: [...this.playHud.variables, def],
+    };
+    this.dirty = true;
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public updatePlayVariable(id: string, patch: Partial<PlayVariableDef>): void {
+    const nextVars = this.playHud.variables.map((v) =>
+      v.id === id ? { ...v, ...patch } : v
+    );
+    this.setPlayHud({ variables: nextVars });
+  }
+
+  public removePlayVariable(id: string): void {
+    const nextVars = this.playHud.variables.filter((v) => v.id !== id);
+    this.setPlayHud({ variables: nextVars });
+  }
+
+  public addPlayQuest(): void {
+    const current = this.playHud.quests || [];
+    if (current.length >= 16) return;
+    const def = makeDefaultPlayQuest(current.map((q) => q.title));
+    this.playHud = {
+      ...this.playHud,
+      showQuests: true,
+      quests: [...current, def],
+    };
+    this.dirty = true;
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public updatePlayQuest(id: string, patch: Partial<PlayQuestDef>): void {
+    const current = this.playHud.quests || [];
+    const nextQuests = current.map((q) =>
+      q.id === id ? { ...q, ...patch } : q
+    );
+    this.setPlayHud({ quests: nextQuests });
+  }
+
+  public removePlayQuest(id: string): void {
+    const current = this.playHud.quests || [];
+    const nextQuests = current.filter((q) => q.id !== id);
+    this.setPlayHud({ quests: nextQuests });
+  }
+
+  private buildPlayQuestViews(notifyCompletions: boolean): PlayRuntimeQuestView[] {
+    const defs = this.playHud.quests || [];
+    const out: PlayRuntimeQuestView[] = [];
+    for (const q of defs) {
+      if (!q.visible) continue;
+      const target = Math.max(1, Math.round(q.targetValue || 1));
+      const tName = (q.targetName || '').trim();
+      let current = 0;
+      let completed = false;
+      let progressLabel: string | undefined;
+
+      switch (q.goalKind) {
+        case 'coins':
+          current = this.playModeState.active ? this.playCoinsCollected : 0;
+          completed = current >= target;
+          progressLabel = `${Math.min(current, target)}/${target}`;
+          break;
+        case 'score':
+          current = this.playModeState.active ? this.playScore : 0;
+          completed = current >= target;
+          progressLabel = `${Math.min(current, target)}/${target}`;
+          break;
+        case 'keys':
+          if (tName) {
+            const tok = this.normalizeKeyToken(tName);
+            const count = this.playModeState.active
+              ? this.playCollectedKeyNames.filter(
+                  (k) => this.normalizeKeyToken(k) === tok
+                ).length
+              : 0;
+            current = count;
+          } else {
+            current = this.playModeState.active ? this.playKeysCollected : 0;
+          }
+          completed = current >= target;
+          progressLabel = target === 1 ? (completed ? '✓' : '0/1') : `${Math.min(current, target)}/${target}`;
+          break;
+        case 'item':
+          current = this.playModeState.active && tName
+            ? this.countPlayInventoryItemByName(tName)
+            : 0;
+          completed = current >= target;
+          progressLabel = `${Math.min(current, target)}/${target}`;
+          break;
+        case 'var': {
+          const fallbackName = this.playHud.variables[0]?.name || '';
+          const vName = tName || fallbackName;
+          current =
+            this.playModeState.active && vName
+              ? this.playVariables[vName] ?? 0
+              : 0;
+          completed = current >= target;
+          progressLabel = `${current}/${target}`;
+          break;
+        }
+        case 'checkpoint':
+          current = this.playModeState.active ? this.playVisitedCheckpointIds.size : 0;
+          completed = current >= target;
+          progressLabel = `${Math.min(current, target)}/${target}`;
+          break;
+        case 'manual':
+        default:
+          current = 0;
+          completed = false;
+          progressLabel = undefined;
+          break;
+      }
+
+      if (
+        notifyCompletions &&
+        this.playModeState.active &&
+        completed &&
+        q.goalKind !== 'manual' &&
+        !this.playCompletedQuestIds.has(q.id)
+      ) {
+        this.grantQuestCompletion(q);
+      }
+      if (q.goalKind === 'manual' && this.playCompletedQuestIds.has(q.id)) {
+        completed = true;
+        current = target;
+        progressLabel = '✓';
+      }
+
+      const rewardLabel = formatQuestRewardLabel(q);
+      out.push({
+        id: q.id,
+        title: q.title,
+        goalKind: q.goalKind,
+        current,
+        target,
+        completed,
+        ...(progressLabel ? { progressLabel } : {}),
+        ...(rewardLabel ? { rewardLabel } : {}),
+      });
+    }
+    if (
+      notifyCompletions &&
+      this.playModeState.active &&
+      this.playHud.requireQuestsForGoal &&
+      out.length > 0 &&
+      out.every((item) => item.completed) &&
+      !this.playAllQuestsDoneNotified
+    ) {
+      this.playAllQuestsDoneNotified = true;
+      const msg = '🏁 ¡Completaste todas las misiones! Ya podés ir a la meta.';
+      this.playActiveMessage = {
+        text: msg,
+        tone: 'success',
+        expiresAt: performance.now() + 3600,
+      };
+      this.playModeState.activeMessage = { text: msg, tone: 'success' };
+      this.callbacks.onToast('success', msg);
+    }
+    return out;
+  }
+
+  private grantQuestCompletion(q: PlayQuestDef): void {
+    if (this.playCompletedQuestIds.has(q.id)) return;
+    this.playCompletedQuestIds.add(q.id);
+
+    const rewardParts: string[] = [];
+    if (q.rewardScore && q.rewardScore > 0) {
+      this.playScore += Math.round(q.rewardScore);
+      this.playModeState.score = this.playScore;
+      this.playModeState.hasScoreTriggers = true;
+      rewardParts.push(`+${Math.round(q.rewardScore)} pts`);
+    }
+    if (q.rewardCoins && q.rewardCoins > 0) {
+      const cAmt = Math.round(q.rewardCoins);
+      this.playCoinsCollected += cAmt;
+      this.playModeState.coinsCollected = this.playCoinsCollected;
+      rewardParts.push(`+${cAmt} ${cAmt === 1 ? 'moneda' : 'monedas'}`);
+    }
+    if (q.rewardKeyName?.trim()) {
+      const kName = q.rewardKeyName.trim();
+      this.playKeysCollected += 1;
+      this.playCollectedKeyNames.push(kName);
+      this.playCollectedKeyEntries.push({
+        keyName: kName,
+        objName: kName,
+        objId: `quest:${q.id}`,
+      });
+      this.playModeState.keysCollected = this.playKeysCollected;
+      this.playModeState.collectedKeys = [...this.playCollectedKeyNames];
+      this.addItemToPlayInventory({
+        name: kName,
+        kind: 'key',
+        color: '#f59e0b',
+        pointsEach: 0,
+      });
+      this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+      rewardParts.push(`🔑 ${kName}`);
+    }
+
+    const suffix = rewardParts.length ? ` (${rewardParts.join(' · ')})` : '';
+    const msg = `✅ Misión completada: ${q.title}${suffix}`;
+    this.playActiveMessage = {
+      text: msg,
+      tone: 'success',
+      expiresAt: performance.now() + 3400,
+    };
+    this.playModeState.activeMessage = { text: msg, tone: 'success' };
+    playGameChime('score');
+    this.playParticles?.spawnPickupBurst(
+      'gem',
+      this.playBody.pos.x,
+      this.playBody.pos.y + 1.0,
+      this.playBody.pos.z,
+      '#10b981'
+    );
+    this.callbacks.onToast('success', msg);
+
+    if (q.winOnComplete && !this.playModeState.victory && !this.playModeState.gameOver) {
+      this.triggerPlayVictory();
+    }
+  }
+
+  private buildPlayVariableViews(): PlayRuntimeVariableView[] {
+    return this.playHud.variables.map((v) => ({
+      id: v.id,
+      name: v.name,
+      value: this.playModeState.active
+        ? this.playVariables[v.name] ?? v.initialValue
+        : v.initialValue,
+      visible: v.visible,
+      icon: v.icon,
+    }));
+  }
+
+  private recomputePlayCollectibleTotals(resetCollected: boolean): void {
+    let coinsTotal = 0;
+    let keysTotal = 0;
+    for (const o of this.objs) {
+      if (o.g?.collectible) continue;
+      if (!o.collectible) continue;
+      if (o.collectible.kind === 'coin') coinsTotal++;
+      else if (o.collectible.kind === 'key') keysTotal++;
+    }
+    for (const g of this.grupos) {
+      if (!g.collectible || !this.miembros(g).length) continue;
+      if (g.collectible.kind === 'coin') coinsTotal++;
+      else if (g.collectible.kind === 'key') keysTotal++;
+    }
+    this.playCoinsTotal = coinsTotal;
+    this.playKeysTotal = keysTotal;
+    if (resetCollected) {
+      this.playCoinsCollected = 0;
+      this.playKeysCollected = 0;
+      this.playCollectedKeyNames = [];
+      this.playCollectedKeyEntries = [];
+      this.playInventory = [];
+      this.playSelectedInventoryId = null;
+      this.playInventoryOrderCounter = 0;
+      this.playInventoryLevelStart = [];
+      this.playKeyNamesLevelStart = [];
+      this.playKeyEntriesLevelStart = [];
+      this.playInventorySourceObjIds.clear();
+      this.playInventorySourceGroupIds.clear();
+      this.playInventoryTemplates.clear();
+      this.playInventoryGroupTemplates.clear();
+      this.playCollectibleDropCooldowns.clear();
+      this.playCollectibleBuyWarnCooldowns.clear();
+    }
+  }
+
+  private cloneInventoryList(
+    list: readonly PlayInventoryItemView[]
+  ): PlayInventoryItemView[] {
+    return list.map((it) => ({ ...it }));
+  }
+
+  private addItemToPlayInventory(item: {
+    name: string;
+    kind: CollectibleKind;
+    color?: string;
+    pointsEach?: number;
+    amount?: number;
+  }): PlayInventoryItemView {
+    const fallbackName =
+      item.kind === 'key'
+        ? 'Llave'
+        : item.kind === 'gem'
+        ? 'Gema'
+        : item.kind === 'coin'
+        ? 'Moneda'
+        : 'Objeto';
+    const cleanName = (item.name || fallbackName).trim() || fallbackName;
+    const norm = this.normalizeKeyToken(cleanName) || 'item';
+    const id = `${item.kind}:${norm}`;
+    const qty = Math.max(1, Math.round(item.amount ?? 1));
+    const existing = this.playInventory.find((it) => it.id === id);
+    if (existing) {
+      existing.count += qty;
+      return existing;
+    }
+    const entry: PlayInventoryItemView = {
+      id,
+      name: cleanName,
+      kind: item.kind,
+      color: item.color || '#f59e0b',
+      count: qty,
+      pointsEach: Math.round(item.pointsEach ?? 0),
+      acquiredOrder: ++this.playInventoryOrderCounter,
+    };
+    this.playInventory.push(entry);
+    return entry;
+  }
+
+  private consumeKeyFromPlayInventory(keyName: string, objName: string): void {
+    const kNorm = this.normalizeKeyToken(keyName);
+    const oNorm = this.normalizeKeyToken(objName);
+    let idx = this.playInventory.findIndex(
+      (it) => it.kind === 'key' && kNorm && this.normalizeKeyToken(it.name) === kNorm
+    );
+    if (idx < 0 && oNorm) {
+      idx = this.playInventory.findIndex(
+        (it) => it.kind === 'key' && this.normalizeKeyToken(it.name) === oNorm
+      );
+    }
+    if (idx < 0) {
+      idx = this.playInventory.findIndex((it) => it.kind === 'key');
+    }
+    if (idx < 0) return;
+    const target = this.playInventory[idx];
+    target.count -= 1;
+    if (target.count <= 0) {
+      this.playInventory.splice(idx, 1);
+      if (this.playSelectedInventoryId === target.id) {
+        this.playSelectedInventoryId = null;
+      }
+    }
+  }
+
+  private countPlayInventoryItemByName(itemName: string): number {
+    const tok = this.normalizeKeyToken(itemName);
+    if (!tok) {
+      return this.playInventory.reduce(
+        (sum, it) => (it.kind !== 'coin' ? sum + it.count : sum),
+        0
+      );
+    }
+    let total = 0;
+    for (const it of this.playInventory) {
+      if (this.normalizeKeyToken(it.name) === tok) {
+        total += it.count;
+      }
+    }
+    if (total === 0) {
+      for (const ke of this.playCollectedKeyEntries) {
+        if (
+          this.normalizeKeyToken(ke.keyName) === tok ||
+          this.normalizeKeyToken(ke.objName) === tok
+        ) {
+          total += 1;
+        }
+      }
+    }
+    return total;
+  }
+
+  private consumePlayInventoryItemByName(itemName: string, qty = 1): boolean {
+    const need = Math.max(1, Math.round(qty));
+    if (this.countPlayInventoryItemByName(itemName) < need) return false;
+    const tok = this.normalizeKeyToken(itemName);
+    let rem = need;
+    for (let i = this.playInventory.length - 1; i >= 0 && rem > 0; i--) {
+      const it = this.playInventory[i];
+      const matches = tok ? this.normalizeKeyToken(it.name) === tok : it.kind !== 'coin';
+      if (!matches) continue;
+      const take = Math.min(rem, it.count);
+      it.count -= take;
+      rem -= take;
+      if (it.kind === 'key') {
+        for (let k = 0; k < take; k++) {
+          const entryIdx = this.playCollectedKeyEntries.findIndex(
+            (e) =>
+              !tok ||
+              this.normalizeKeyToken(e.keyName) === tok ||
+              this.normalizeKeyToken(e.objName) === tok
+          );
+          if (entryIdx >= 0) {
+            this.playCollectedKeyEntries.splice(entryIdx, 1);
+            this.playCollectedKeyNames.splice(entryIdx, 1);
+          } else {
+            const nameIdx = this.playCollectedKeyNames.findIndex(
+              (n) => !tok || this.normalizeKeyToken(n) === tok
+            );
+            if (nameIdx >= 0) this.playCollectedKeyNames.splice(nameIdx, 1);
+          }
+        }
+      }
+      if (it.count <= 0) {
+        this.playInventory.splice(i, 1);
+        if (this.playSelectedInventoryId === it.id) {
+          this.playSelectedInventoryId = this.playInventory[0]?.id ?? null;
+        }
+      }
+    }
+    while (rem > 0 && this.playCollectedKeyEntries.length > 0) {
+      const entryIdx = this.playCollectedKeyEntries.findIndex(
+        (e) =>
+          !tok ||
+          this.normalizeKeyToken(e.keyName) === tok ||
+          this.normalizeKeyToken(e.objName) === tok
+      );
+      if (entryIdx < 0) break;
+      this.playCollectedKeyEntries.splice(entryIdx, 1);
+      this.playCollectedKeyNames.splice(entryIdx, 1);
+      rem -= 1;
+    }
+    this.playModeState.collectedKeys = [...this.playCollectedKeyNames];
+    this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+    this.playModeState.selectedInventoryId = this.playSelectedInventoryId;
+    return true;
+  }
+
+  private normalizePlayAvatarConfig(
+    raw: Partial<PlayAvatarConfig> | null | undefined,
+    fallback: PlayAvatarConfig = DEFAULT_PLAY_AVATAR_CONFIG
+  ): PlayAvatarConfig {
+    const validPresets: readonly PlayAvatarPreset[] = [
+      'explorer',
+      'robot',
+      'knight',
+      'astronaut',
+      'casual',
+      'custom',
+    ];
+    const nextPreset =
+      raw?.preset && validPresets.includes(raw.preset)
+        ? raw.preset
+        : fallback.preset;
+    const primaryColor =
+      typeof raw?.primaryColor === 'string' && raw.primaryColor.trim()
+        ? raw.primaryColor.slice(0, 32)
+        : fallback.primaryColor;
+    const secondaryColor =
+      typeof raw?.secondaryColor === 'string' && raw.secondaryColor.trim()
+        ? raw.secondaryColor.slice(0, 32)
+        : fallback.secondaryColor;
+    const customMeshId =
+      raw?.customMeshId !== undefined
+        ? raw.customMeshId || null
+        : fallback.customMeshId ?? null;
+    const customName =
+      raw?.customName !== undefined
+        ? raw.customName || null
+        : fallback.customName ?? null;
+    const yawCandidate =
+      raw?.customYawDeg !== undefined ? raw.customYawDeg : fallback.customYawDeg;
+    const customYawDeg: 0 | 90 | 180 | 270 =
+      yawCandidate === 90 || yawCandidate === 180 || yawCandidate === 270
+        ? yawCandidate
+        : 0;
+    const animCandidate =
+      raw?.customAnim !== undefined ? raw.customAnim : fallback.customAnim;
+    const customAnim: 'walk' | 'bob' = animCandidate === 'bob' ? 'bob' : 'walk';
+    return {
+      preset:
+        nextPreset === 'custom' && !(customMeshId && this.meshLib[customMeshId])
+          ? 'explorer'
+          : nextPreset,
+      primaryColor,
+      secondaryColor,
+      customMeshId,
+      customName,
+      customYawDeg,
+      customAnim,
+    };
+  }
+
+  private buildCustomAvatarMeshGroup(
+    meshId: string,
+    tintHex?: string
+  ): THREE.Group | null {
+    const entry = this.meshLib[meshId];
+    if (!entry) return null;
+    try {
+      const mtlPreparado = this.patchMtl(entry.mtl, entry.texturas);
+      const loader = new OBJLoader();
+      if (mtlPreparado) {
+        const mt = this.parseMtlForObj(mtlPreparado);
+        loader.setMaterials(mt);
+      }
+      const ob = loader.parse(entry.obj);
+      let meshCount = 0;
+      ob.traverse((ch) => {
+        const me = ch as THREE.Mesh;
+        if (me.isMesh && me.geometry?.attributes.position?.count) {
+          meshCount++;
+          me.castShadow = true;
+          me.receiveShadow = false;
+          if (!mtlPreparado) {
+            me.material = new THREE.MeshStandardMaterial({
+              color: tintHex || '#94a3b8',
+              roughness: 0.52,
+              metalness: 0.14,
+              side: THREE.DoubleSide,
+            });
+          } else {
+            const mats = Array.isArray(me.material) ? me.material : [me.material];
+            mats.forEach((m) => {
+              if (m) m.side = THREE.DoubleSide;
+            });
+          }
+        }
+      });
+      if (!meshCount) return null;
+
+      ob.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(ob);
+      if (box.isEmpty()) {
+        ob.traverse((ch) => {
+          const me = ch as THREE.Mesh;
+          if (me.geometry) me.geometry.dispose();
+          const mat = me.material;
+          if (Array.isArray(mat)) mat.forEach((m) => m?.dispose());
+          else if (mat) mat.dispose();
+        });
+        return null;
+      }
+
+      return ob;
+    } catch {
+      return null;
+    }
+  }
+
+  private createConfiguredPlayAvatarRig(): PlayAvatarRig {
+    const customGroup =
+      this.playAvatarConfig.preset === 'custom' &&
+      this.playAvatarConfig.customMeshId
+        ? this.buildCustomAvatarMeshGroup(
+            this.playAvatarConfig.customMeshId,
+            this.playAvatarConfig.primaryColor
+          )
+        : null;
+    const rig = createPlayAvatarRig(this.playAvatarConfig, customGroup);
+    if (customGroup) {
+      // buildCustomRigFromParsedObj clones geometry and shares materials; dispose intermediate geometries only
+      customGroup.traverse((ch) => {
+        const me = ch as THREE.Mesh;
+        if (me.geometry) me.geometry.dispose();
+      });
+    }
+    return rig;
+  }
+
+  private rebuildPlayAvatarRig(): void {
+    if (!this.playModeState.active) return;
+    if (this.playAvatar) {
+      this.scene.remove(this.playAvatar.root);
+      disposePlayAvatarRig(this.playAvatar);
+      this.playAvatar = null;
+    }
+    this.playAvatar = this.createConfiguredPlayAvatarRig();
+    this.playAvatar.root.position.copy(this.playBody.pos);
+    this.playAvatar.root.rotation.y = this.playAvatarFacingYaw;
+    this.playAvatar.root.visible = this.playModeState.perspective === 'third';
+    this.scene.add(this.playAvatar.root);
+    this.needsRender = true;
+  }
+
+  public setPlayAvatarConfig(patch: Partial<PlayAvatarConfig>): void {
+    const next = this.normalizePlayAvatarConfig(
+      { ...this.playAvatarConfig, ...patch },
+      this.playAvatarConfig
+    );
+    if (JSON.stringify(next) === JSON.stringify(this.playAvatarConfig)) return;
+    this.playAvatarConfig = next;
+    this.rebuildPlayAvatarRig();
+    if (this.playModeState.active && this.playBackup) {
+      this.playBackup.snap.playAvatar = { ...this.playAvatarConfig };
+      this.playBackup.dirty = true;
+    } else {
+      this.dirty = true;
+      this.commit();
+      this.planAutoSave();
+    }
+    this.emitState();
+  }
+
+  public async importCustomPlayAvatar(
+    fileList: FileList | File[]
+  ): Promise<boolean> {
+    const fs = [...fileList];
+    const o = fs.find((f) => /\.obj$/i.test(f.name));
+    const m = fs.find((f) => /\.mtl$/i.test(f.name));
+    if (!o) {
+      this.callbacks.onToast('warning', 'Seleccioná al menos un archivo .obj para el personaje.');
+      return false;
+    }
+    if (o.size > 20 * 1024 * 1024 || (m && m.size > 5 * 1024 * 1024)) {
+      this.callbacks.onToast(
+        'error',
+        'El modelo del personaje supera el límite de 20 MB (.obj) o 5 MB (.mtl).'
+      );
+      return false;
+    }
+    const imgs = fs.filter((f) => /\.(jpg|jpeg|png|bmp|webp)$/i.test(f.name));
+    if (
+      imgs.some((f) => f.size > 15 * 1024 * 1024) ||
+      imgs.reduce((n, f) => n + f.size, 0) > 30 * 1024 * 1024
+    ) {
+      this.callbacks.onToast(
+        'error',
+        'Las texturas del personaje superan el límite de 30 MB en total.'
+      );
+      return false;
+    }
+
+    const texturas: Record<string, { name: string; src: string; url: string | null }> = {};
+    try {
+      for (const f of imgs) {
+        const src = await new Promise<string>((res, rej) => {
+          const fr = new FileReader();
+          fr.onload = () => res(String(fr.result));
+          fr.onerror = () => rej(fr.error);
+          fr.readAsDataURL(f);
+        });
+        texturas[f.name.toLowerCase()] = { name: f.name, src, url: null };
+      }
+    } catch {
+      this.callbacks.onToast('error', 'No se pudo leer una textura del personaje.');
+      return false;
+    }
+
+    const id = `m${++this.meshc}`;
+    this.meshLib[id] = {
+      obj: await o.text(),
+      mtl: m ? await m.text() : null,
+      texturas,
+    };
+
+    const customGroup = this.buildCustomAvatarMeshGroup(
+      id,
+      this.playAvatarConfig.primaryColor
+    );
+    if (!customGroup) {
+      delete this.meshLib[id];
+      this.callbacks.onToast(
+        'error',
+        'No se pudo leer ese .obj como personaje. Revisá que tenga geometría válida.'
+      );
+      return false;
+    }
+
+    // Dispose validation group before assigning config & rebuilding live rig
+    customGroup.traverse((ch) => {
+      const me = ch as THREE.Mesh;
+      if (me.geometry) me.geometry.dispose();
+      const mat = me.material;
+      if (Array.isArray(mat)) mat.forEach((x) => x?.dispose());
+      else if (mat) mat.dispose();
+    });
+
+    const cleanName = o.name.replace(/\.obj$/i, '').slice(0, 64) || 'Personaje 3D';
+    this.playAvatarConfig = {
+      ...this.playAvatarConfig,
+      preset: 'custom',
+      customMeshId: id,
+      customName: cleanName,
+      customYawDeg: 0,
+      customAnim: 'walk',
+    };
+    this.rebuildPlayAvatarRig();
+    if (this.playModeState.active && this.playBackup) {
+      this.playBackup.snap.playAvatar = { ...this.playAvatarConfig };
+      this.playBackup.dirty = true;
+    } else {
+      this.dirty = true;
+      this.commit();
+      this.planAutoSave();
+    }
+    this.emitState();
+    this.callbacks.onToast(
+      'success',
+      `Personaje «${cleanName}» listo para usar en 3ª persona.`
+    );
+    return true;
+  }
+
+  public clearCustomPlayAvatar(): void {
+    if (
+      !this.playAvatarConfig.customMeshId &&
+      !this.playAvatarConfig.customName &&
+      this.playAvatarConfig.preset !== 'custom'
+    ) {
+      return;
+    }
+    this.playAvatarConfig = {
+      ...this.playAvatarConfig,
+      preset:
+        this.playAvatarConfig.preset === 'custom'
+          ? 'explorer'
+          : this.playAvatarConfig.preset,
+      customMeshId: null,
+      customName: null,
+      customYawDeg: 0,
+      customAnim: 'walk',
+    };
+    this.rebuildPlayAvatarRig();
+    if (this.playModeState.active && this.playBackup) {
+      this.playBackup.snap.playAvatar = { ...this.playAvatarConfig };
+      this.playBackup.dirty = true;
+    } else {
+      this.dirty = true;
+      this.commit();
+      this.planAutoSave();
+    }
+    this.emitState();
+  }
+
+  private nextObjectId(): string {
+    return `obj_${Date.now().toString(36)}_${++this.objIdCounter}`;
+  }
+
+  private groupKey(gid: number): string {
+    return `group:${gid}`;
+  }
+
+  private parseGroupKey(id: string | null | undefined): number | null {
+    if (!id || !id.startsWith('group:')) return null;
+    const gid = Number(id.slice(6));
+    return Number.isInteger(gid) && gid > 0 ? gid : null;
+  }
+
+  private findGroupByKey(id: string | null | undefined): SceneGroup | null {
+    const gid = this.parseGroupKey(id);
+    if (gid === null) return null;
+    return this.grupos.find((g) => g.id === gid) || null;
+  }
+
+  private resetPlayTriggerAndMotionState(resetProgression: boolean): void {
+    if (resetProgression) {
+      this.playScore = 0;
+      this.playTimerSec = 0;
+      this.playTimerExpired = false;
+      this.playVariables = {};
+      for (const v of this.playHud.variables) {
+        this.playVariables[v.name] = v.initialValue;
+      }
+    }
+    this.playCollectibleRespawns.clear();
+    this.playCollectibleTime = 0;
+    this.recomputePlayCollectibleTotals(resetProgression);
+    this.playActiveMessage = null;
+    this.playInteractPrompt = null;
+    this.playInteractQueued = false;
+    this.playGroundedCollider = null;
+    this.playTeleportGraceTimer = 0;
+    this.playVehicleLockedWarnTimer = 0;
+    this.playHiddenObjIds.clear();
+    this.playHiddenGroupIds.clear();
+    this.playPurchasedKeys.clear();
+    this.playUnlockedUseKeys.clear();
+    this.playDeployedVehicleKeys.clear();
+    this.playInsideTriggerObjIds.clear();
+    this.playObjectInsideZoneMap.clear();
+    this.playObjectZonesPrimed = false;
+    this.playFiredOnceRuleIds.clear();
+    this.playRuleCooldowns.clear();
+    this.playMotionStates.clear();
+    this.playRuntimeMotions.clear();
+    this.playGroupRestPoses.clear();
+    this.clearActiveVehicleMount(false);
+    this.playVehicles = [];
+    for (const o of this.objs) {
+      o.h.visible = !(o.isTriggerZone || o.g?.isTriggerZone);
+      this.ap(o);
+      if (o.motion && o.motion.mode !== 'none' && !o.g?.motion) {
+        this.playRuntimeMotions.set(o.id, o.motion);
+        this.playMotionStates.set(o.id, createInitialMotionRuntime(o.motion));
+      }
+    }
+    for (const g of this.grupos) {
+      const ms = this.miembros(g);
+      if (!ms.length) continue;
+      const rest = buildGroupMotionRestPose(g, ms);
+      if (rest) {
+        this.playGroupRestPoses.set(g.id, rest);
+      }
+      if (g.motion && g.motion.mode !== 'none') {
+        const gKey = this.groupKey(g.id);
+        this.playRuntimeMotions.set(gKey, g.motion);
+        this.playMotionStates.set(gKey, createInitialMotionRuntime(g.motion));
+      }
+    }
+    this.initPlayVehicles();
+  }
+
+  private clearActiveVehicleMount(restorePerspective = false): void {
+    const prevPersp = this.playPerspectiveBeforeVehicle;
+    this.playMountedVehicleKey = null;
+    this.playVehiclePhase = 'none';
+    this.playVehicleMountElapsed = 0;
+    this.playPerspectiveBeforeVehicle = null;
+    this.playVehicleDustTimer = 0;
+    this.playModeState.vehicleState = null;
+    if (this.playAvatar) {
+      this.playAvatar.root.rotation.x = 0;
+      this.playAvatar.root.rotation.z = 0;
+    }
+    if (restorePerspective && prevPersp && this.playModeState.perspective !== prevPersp) {
+      this.playModeState.perspective = prevPersp;
+      if (this.playAvatar) {
+        this.playAvatar.root.visible = prevPersp === 'third';
+      }
+    }
+  }
+
+  private registerPlayVehicle(
+    key: string,
+    name: string,
+    rawCfg: ObjectVehicleConfig,
+    members: SceneObject[],
+    group: SceneGroup | null,
+    obj: SceneObject | null
+  ): PlayVehicleRuntime | null {
+    const cfg = normalizeVehicleConfig(rawCfg);
+    if (!cfg || !cfg.enabled) return null;
+    const validMembers = members.filter(
+      (m) => m.tipo !== 'Punto' && m.tipo !== 'Segmento'
+    );
+    if (!validMembers.length) return null;
+
+    const up = new THREE.Vector3(0, 1, 0);
+    const fullBox = new THREE.Box3();
+    for (const m of validMembers) {
+      m.h.updateMatrixWorld(true);
+      fullBox.expandByObject(m.h);
+    }
+    if (fullBox.isEmpty()) return null;
+
+    const baseOrigin = new THREE.Vector3(
+      (fullBox.min.x + fullBox.max.x) * 0.5,
+      Math.max(0, fullBox.min.y),
+      (fullBox.min.z + fullBox.max.z) * 0.5
+    );
+    const baseGiDeg = group ? group.gi ?? 0 : obj?.gi ?? 0;
+    const yawRad = THREE.MathUtils.degToRad(
+      baseGiDeg + (cfg.forwardYawDeg || 0)
+    );
+    const invYawQuat = new THREE.Quaternion().setFromAxisAngle(up, -yawRad);
+
+    const parts: PlayVehiclePartRuntime[] = [];
+    const partIds = new Set<string>();
+    let wheelRadiusSum = 0;
+    let wheelRadiusCount = 0;
+    const isTwoWheeler = cfg.kind === 'bici' || cfg.kind === 'moto';
+
+    for (const m of validMembers) {
+      partIds.add(m.id);
+      m.h.updateMatrixWorld(true);
+      const partBox = new THREE.Box3().setFromObject(m.h);
+      const partCenterWorld = partBox.isEmpty()
+        ? m.h.position.clone()
+        : partBox.getCenter(new THREE.Vector3());
+      const partCenterLocal = partCenterWorld
+        .clone()
+        .sub(baseOrigin)
+        .applyQuaternion(invYawQuat);
+      const relOriginLocal = m.h.position
+        .clone()
+        .sub(baseOrigin)
+        .applyQuaternion(invYawQuat);
+      const relQuatLocal = invYawQuat.clone().multiply(m.h.quaternion);
+
+      const role = detectVehiclePartRole(m.nombre);
+      const partHeight = partBox.isEmpty()
+        ? Math.max(0.25, m.d.z)
+        : Math.max(0.2, partBox.max.y - partBox.min.y);
+      const wheelRadius = Math.max(0.14, partHeight * 0.5);
+      if (role === 'wheel_front' || role === 'wheel_rear') {
+        wheelRadiusSum += wheelRadius;
+        wheelRadiusCount += 1;
+      }
+      const steerAxisLocal = isTwoWheeler
+        ? new THREE.Vector3(0, 1, 0)
+        : new THREE.Vector3(0, 1, 0).applyQuaternion(relQuatLocal).normalize();
+
+      parts.push({
+        obj: m,
+        role,
+        relOriginLocal,
+        partCenterLocal,
+        relQuatLocal,
+        wheelRadius,
+        steerAxisLocal,
+      });
+    }
+
+    const sizeVec = fullBox.getSize(new THREE.Vector3());
+    const unrotSpanX =
+      Math.abs(sizeVec.x * Math.cos(yawRad)) +
+      Math.abs(sizeVec.z * Math.sin(yawRad));
+    const unrotSpanZ =
+      Math.abs(sizeVec.x * Math.sin(yawRad)) +
+      Math.abs(sizeVec.z * Math.cos(yawRad));
+    const vehicleHeight = Math.max(0.55, sizeVec.y);
+    const vehicleRadius = clamp(
+      Math.max(sizeVec.x, sizeVec.z) * 0.45,
+      0.55,
+      2.6
+    );
+
+    let seatLocal: THREE.Vector3;
+    if (cfg.seatOffset) {
+      seatLocal = new THREE.Vector3(
+        cfg.seatOffset.x,
+        cfg.seatOffset.z,
+        -cfg.seatOffset.y
+      );
+    } else {
+      const autoY =
+        cfg.kind === 'bici' || cfg.kind === 'moto'
+          ? clamp(vehicleHeight * 0.62, 0.58, 0.96)
+          : cfg.kind === 'camion'
+          ? clamp(vehicleHeight * 0.44, 0.72, 1.32)
+          : clamp(vehicleHeight * 0.46, 0.48, 1.15);
+      const autoZ =
+        cfg.kind === 'camion'
+          ? -Math.max(0.2, unrotSpanZ * 0.22)
+          : cfg.kind === 'bici' || cfg.kind === 'moto'
+          ? 0.08
+          : 0.04;
+      seatLocal = new THREE.Vector3(
+        cfg.kind === 'auto' ? -Math.min(0.22, unrotSpanX * 0.16) : 0,
+        autoY,
+        autoZ
+      );
+    }
+
+    const useTerrain = this.terrain.enabled && this.workspaceMode === '3d';
+    if (useTerrain) {
+      baseOrigin.y = Math.max(
+        baseOrigin.y,
+        this.sampleTerrainWorldY(baseOrigin.x, baseOrigin.z)
+      );
+    }
+    const initTilt = useTerrain
+      ? this.computeTerrainSlopeTilt(
+          baseOrigin.x,
+          baseOrigin.z,
+          yawRad,
+          Math.max(0.55, vehicleRadius * 0.65),
+          Math.max(0.35, vehicleRadius * 0.42)
+        )
+      : { pitch: 0, roll: 0 };
+
+    const entry: PlayVehicleRuntime = {
+      key,
+      group,
+      obj,
+      name,
+      config: cfg,
+      partIds,
+      parts,
+      pos: baseOrigin,
+      yaw: yawRad,
+      velY: 0,
+      grounded: true,
+      signedSpeed: 0,
+      steerAngle: 0,
+      wheelSpin: 0,
+      bankRoll: initTilt.roll,
+      pitchTilt: initTilt.pitch,
+      wheelRadius:
+        wheelRadiusCount > 0 ? wheelRadiusSum / wheelRadiusCount : 0.32,
+      seatLocal,
+      radius: vehicleRadius,
+      height: vehicleHeight,
+    };
+    const existingIdx = this.playVehicles.findIndex((v) => v.key === key);
+    if (existingIdx >= 0) {
+      this.playVehicles[existingIdx] = entry;
+    } else {
+      this.playVehicles.push(entry);
+    }
+    if (useTerrain) {
+      this.syncPlayVehicleTransforms(entry);
+    }
+    return entry;
+  }
+
+  private upsertPlayVehicleForGroup(g: SceneGroup): void {
+    if (!g.vehicle?.enabled || g.isTriggerZone) return;
+    this.registerPlayVehicle(
+      this.groupKey(g.id),
+      g.nombre || 'Vehículo',
+      g.vehicle,
+      this.miembros(g),
+      g,
+      null
+    );
+  }
+
+  private upsertPlayVehicleForObject(o: SceneObject): void {
+    if (!o.vehicle?.enabled || o.isTriggerZone) return;
+    if (o.g?.vehicle?.enabled) return;
+    this.registerPlayVehicle(
+      o.id,
+      o.nombre || 'Vehículo',
+      o.vehicle,
+      [o],
+      null,
+      o
+    );
+  }
+
+  private initPlayVehicles(): void {
+    this.playVehicles = [];
+    for (const g of this.grupos) {
+      if (!g.vehicle?.enabled || g.isTriggerZone) continue;
+      this.upsertPlayVehicleForGroup(g);
+    }
+    for (const o of this.objs) {
+      if (!o.vehicle?.enabled || o.isTriggerZone) continue;
+      if (o.g?.vehicle?.enabled) continue;
+      this.upsertPlayVehicleForObject(o);
+    }
+  }
+
+  private getMountedVehicle(): PlayVehicleRuntime | null {
+    if (!this.playMountedVehicleKey || this.playVehiclePhase === 'none') {
+      return null;
+    }
+    return (
+      this.playVehicles.find((v) => v.key === this.playMountedVehicleKey) || null
+    );
+  }
+
+  private getActiveVehicleExcludedIds(): ReadonlySet<string> | undefined {
+    const mv = this.getMountedVehicle();
+    return mv ? mv.partIds : undefined;
+  }
+
+  private buildVehicleStateView(): PlayVehicleView | null {
+    const mv = this.getMountedVehicle();
+    if (!mv || this.playVehiclePhase === 'none') return null;
+    return {
+      phase: this.playVehiclePhase,
+      kind: mv.config.kind,
+      name: mv.name,
+      speed: +Math.abs(mv.signedSpeed).toFixed(2),
+      maxSpeed: mv.config.maxSpeed,
+      steer: +mv.steerAngle.toFixed(3),
+    };
+  }
+
+  private getVehicleSeatWorldPos(v: PlayVehicleRuntime): THREE.Vector3 {
+    const q = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(v.pitchTilt, v.yaw, v.bankRoll, 'YXZ')
+    );
+    return v.seatLocal.clone().applyQuaternion(q).add(v.pos);
+  }
+
+  private syncPlayVehicleTransforms(v: PlayVehicleRuntime): void {
+    const chassisQuat = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(v.pitchTilt, v.yaw, v.bankRoll, 'YXZ')
+    );
+    const isTwoWheeler = v.config.kind === 'bici' || v.config.kind === 'moto';
+    const xAxis = new THREE.Vector3(1, 0, 0);
+    const yAxis = new THREE.Vector3(0, 1, 0);
+
+    for (const part of v.parts) {
+      let qExtra = new THREE.Quaternion();
+      if (part.role === 'wheel_front') {
+        const qSteer = new THREE.Quaternion().setFromAxisAngle(
+          yAxis,
+          v.steerAngle * 0.42
+        );
+        const qRoll = new THREE.Quaternion().setFromAxisAngle(
+          xAxis,
+          -v.wheelSpin
+        );
+        qExtra = qSteer.multiply(qRoll);
+      } else if (part.role === 'wheel_rear') {
+        qExtra.setFromAxisAngle(xAxis, -v.wheelSpin);
+      } else if (part.role === 'steer') {
+        const steerScale = isTwoWheeler ? 0.48 : 2.15;
+        qExtra.setFromAxisAngle(
+          part.steerAxisLocal,
+          v.steerAngle * steerScale
+        );
+      }
+
+      const offsetFromCenter = part.relOriginLocal
+        .clone()
+        .sub(part.partCenterLocal);
+      const localPos = part.partCenterLocal
+        .clone()
+        .add(offsetFromCenter.applyQuaternion(qExtra));
+      const localQuat = qExtra.clone().multiply(part.relQuatLocal);
+
+      part.obj.h.position.copy(v.pos).add(localPos.applyQuaternion(chassisQuat));
+      part.obj.h.quaternion.copy(chassisQuat).multiply(localQuat);
+      part.obj.h.updateMatrixWorld(true);
+    }
+  }
+
+  private isPlayerWithinVehicleReach(
+    parts: SceneObject[],
+    centerPos?: THREE.Vector3,
+    radius?: number
+  ): boolean {
+    const p = this.playBody.pos;
+    const box = new THREE.Box3();
+    for (const pt of parts) {
+      if (this.playHiddenObjIds.has(pt.id) || !pt.h.visible) continue;
+      pt.h.updateMatrixWorld(true);
+      box.expandByObject(pt.h);
+    }
+    if (box.isEmpty()) return false;
+    if (p.y > box.max.y + 1.4 || p.y + DEFAULT_PLAY_CONFIG.height < box.min.y - 0.8) {
+      return false;
+    }
+    const clampedX = clamp(p.x, box.min.x, box.max.x);
+    const clampedZ = clamp(p.z, box.min.z, box.max.z);
+    const hullDist = Math.hypot(p.x - clampedX, p.z - clampedZ);
+    if (hullDist <= 1.65) return true;
+    const cx = centerPos ? centerPos.x : (box.min.x + box.max.x) * 0.5;
+    const cz = centerPos ? centerPos.z : (box.min.z + box.max.z) * 0.5;
+    const sizeVec = box.getSize(new THREE.Vector3());
+    const r = radius ?? clamp(Math.max(sizeVec.x, sizeVec.z) * 0.45, 0.55, 2.6);
+    const centerDist = Math.hypot(p.x - cx, p.z - cz);
+    return centerDist <= r + 1.35;
+  }
+
+  private findNearestMountableVehicle(): PlayVehicleRuntime | null {
+    if (!this.playVehicles.length) return null;
+    const p = this.playBody.pos;
+    let best: PlayVehicleRuntime | null = null;
+    let bestDist = Infinity;
+
+    for (const v of this.playVehicles) {
+      if (v.group && this.playHiddenGroupIds.has(v.group.id)) continue;
+      if (v.obj && this.playHiddenObjIds.has(v.obj.id)) continue;
+      const visibleParts = v.parts.filter(
+        (pt) => !this.playHiddenObjIds.has(pt.obj.id) && pt.obj.h.visible
+      );
+      if (!visibleParts.length) continue;
+
+      const box = new THREE.Box3();
+      for (const pt of visibleParts) {
+        pt.obj.h.updateMatrixWorld(true);
+        box.expandByObject(pt.obj.h);
+      }
+      if (box.isEmpty()) continue;
+      if (p.y > box.max.y + 1.4 || p.y + DEFAULT_PLAY_CONFIG.height < box.min.y - 0.8) {
+        continue;
+      }
+      const clampedX = clamp(p.x, box.min.x, box.max.x);
+      const clampedZ = clamp(p.z, box.min.z, box.max.z);
+      const hullDist = Math.hypot(p.x - clampedX, p.z - clampedZ);
+      const centerDist = Math.hypot(p.x - v.pos.x, p.z - v.pos.z);
+      const reachLimit = 1.65;
+      if (hullDist <= reachLimit || centerDist <= v.radius + 1.35) {
+        if (hullDist < bestDist) {
+          bestDist = hullDist;
+          best = v;
+        }
+      }
+    }
+    return best;
+  }
+
+  private getVehicleMountLockState(v: PlayVehicleRuntime): {
+    ok: boolean;
+    reason: 'none' | 'purchase' | 'unlock';
+    priceLabel: string;
+  } {
+    const parentGroupKey = v.obj?.g ? this.groupKey(v.obj.g.id) : null;
+    const unlockedByTrigger =
+      this.playUnlockedUseKeys.has(v.key) ||
+      (!!parentGroupKey && this.playUnlockedUseKeys.has(parentGroupKey)) ||
+      (!!v.group && v.parts.some((pt) => this.playUnlockedUseKeys.has(pt.obj.id)));
+    const purchased =
+      this.playPurchasedKeys.has(v.key) ||
+      (!!parentGroupKey && this.playPurchasedKeys.has(parentGroupKey)) ||
+      (!!v.group && v.parts.some((pt) => this.playPurchasedKeys.has(pt.obj.id)));
+    if (unlockedByTrigger || purchased) {
+      return { ok: true, reason: 'none', priceLabel: '' };
+    }
+    const partPaidColl = v.group
+      ? v.parts.find((pt) => (pt.obj.collectible?.price ?? 0) > 0)?.obj.collectible ?? null
+      : null;
+    const coll =
+      v.group?.collectible ||
+      v.obj?.collectible ||
+      v.obj?.g?.collectible ||
+      partPaidColl ||
+      null;
+    if (coll && (coll.price ?? 0) > 0) {
+      const pStatus = this.getCollectiblePurchaseStatus(coll);
+      return {
+        ok: false,
+        reason: 'purchase',
+        priceLabel: pStatus.priceLabel,
+      };
+    }
+    if (v.config.requireUnlock) {
+      return { ok: false, reason: 'unlock', priceLabel: '' };
+    }
+    return { ok: true, reason: 'none', priceLabel: '' };
+  }
+
+  private startVehicleMount(v: PlayVehicleRuntime): void {
+    this.playMountedVehicleKey = v.key;
+    this.playVehiclePhase = 'mounting';
+    this.playVehicleMountElapsed = 0;
+    this.playVehicleMountStartPos.copy(this.playBody.pos);
+    this.playVehicleMountStartYaw = this.playAvatarFacingYaw;
+    this.playBody.vel.set(0, 0, 0);
+    this.playBody.climbing = false;
+    this.playGroundedCollider = null;
+    this.playFallPeakY = null;
+    v.signedSpeed = 0;
+    v.steerAngle = 0;
+    v.bankRoll = 0;
+    v.pitchTilt = 0;
+
+    if (this.playModeState.perspective === 'first') {
+      this.playPerspectiveBeforeVehicle = 'first';
+      this.playModeState.perspective = 'third';
+      if (this.playAvatar) {
+        this.playAvatar.root.visible = true;
+      }
+    } else {
+      this.playPerspectiveBeforeVehicle = null;
+    }
+
+    soundEngine.playSfx('vehicle_mount');
+    this.playModeState.vehicleState = this.buildVehicleStateView();
+  }
+
+  private startVehicleDismount(
+    v: PlayVehicleRuntime,
+    nonVehicleColliders: THREE.Object3D[]
+  ): void {
+    const worldBounds = this.getPlayWorldBounds();
+    const allColliders = collectPlayColliders(
+      this.objs,
+      this.playModeState.collideAllSolids,
+      this.playHiddenObjIds
+    );
+    const isTwoWheeler = v.config.kind === 'bici' || v.config.kind === 'moto';
+    const sideDist = isTwoWheeler ? 0.95 : Math.max(1.25, v.radius * 0.92 + 0.45);
+    const rearDist = Math.max(1.3, v.radius + 0.65);
+
+    const cosY = Math.cos(v.yaw);
+    const sinY = Math.sin(v.yaw);
+    // Left, Right, Rear, Front relative to vehicle heading (-sinY, -cosY)
+    const candidates = [
+      new THREE.Vector3(-cosY * sideDist, 0, sinY * sideDist),
+      new THREE.Vector3(cosY * sideDist, 0, -sinY * sideDist),
+      new THREE.Vector3(sinY * rearDist, 0, cosY * rearDist),
+      new THREE.Vector3(-sinY * rearDist, 0, -cosY * rearDist),
+    ];
+
+    let chosenPos: THREE.Vector3 | null = null;
+    let bestShift = Infinity;
+
+    for (const off of candidates) {
+      const testPos = new THREE.Vector3(v.pos.x + off.x, v.pos.y, v.pos.z + off.z);
+      clampPlayPosToWorldBounds(testPos, worldBounds);
+      const dismountFloorY =
+        this.terrain.enabled && this.workspaceMode === '3d'
+          ? this.sampleTerrainWorldY(testPos.x, testPos.z)
+          : 0;
+      const gy = sampleGroundSupportY(
+        testPos.x,
+        testPos.z,
+        Math.max(v.pos.y, dismountFloorY) + 0.6,
+        1.5,
+        nonVehicleColliders,
+        DEFAULT_PLAY_CONFIG,
+        undefined,
+        undefined,
+        dismountFloorY
+      );
+      testPos.y = Math.max(dismountFloorY, gy ?? dismountFloorY);
+      const beforeX = testPos.x;
+      const beforeZ = testPos.z;
+      resolvePlayVehicleHorizontalCollisions(
+        testPos,
+        DEFAULT_PLAY_CONFIG.radius,
+        DEFAULT_PLAY_CONFIG.height,
+        DEFAULT_PLAY_CONFIG.stepHeight,
+        DEFAULT_PLAY_CONFIG.maxSlopeCos,
+        allColliders
+      );
+      clampPlayPosToWorldBounds(testPos, worldBounds);
+      const shift = Math.hypot(testPos.x - beforeX, testPos.z - beforeZ);
+      if (shift < bestShift) {
+        bestShift = shift;
+        chosenPos = testPos;
+      }
+      if (shift < 0.08) break;
+    }
+
+    let finalDismount = chosenPos;
+    if (!finalDismount) {
+      finalDismount = new THREE.Vector3(
+        v.pos.x - cosY * sideDist,
+        v.pos.y,
+        v.pos.z + sinY * sideDist
+      );
+      clampPlayPosToWorldBounds(finalDismount, worldBounds);
+    }
+
+    this.playVehicleDismountPos.copy(finalDismount);
+    this.playVehicleDismountYaw = v.yaw;
+    this.playVehiclePhase = 'dismounting';
+    this.playVehicleMountElapsed = 0;
+    v.signedSpeed = 0;
+    v.bankRoll = 0;
+    v.pitchTilt = 0;
+    this.syncPlayVehicleTransforms(v);
+    soundEngine.playSfx('vehicle_dismount');
+    this.playModeState.vehicleState = this.buildVehicleStateView();
+  }
+
+  private detectVehicleLiquidState(
+    pos: THREE.Vector3,
+    surfaceZones: ReturnType<typeof collectPlaySurfaceZones>
+  ): 'none' | 'water' | 'lava' {
+    for (const z of surfaceZones) {
+      const bb = new THREE.Box3().setFromObject(z.obj.h);
+      if (
+        pos.x >= bb.min.x - 0.1 &&
+        pos.x <= bb.max.x + 0.1 &&
+        pos.z >= bb.min.z - 0.1 &&
+        pos.z <= bb.max.z + 0.1 &&
+        pos.y <= bb.max.y + 0.05 &&
+        pos.y + 0.6 >= bb.min.y
+      ) {
+        if (z.kind === 'lava') return 'lava';
+        if (z.kind === 'water') return 'water';
+      }
+    }
+    return 'none';
+  }
+
+  private stepMountedVehicle(
+    v: PlayVehicleRuntime,
+    dt: number,
+    forward: number,
+    right: number,
+    sprint: boolean,
+    handbrake: boolean,
+    nonVehicleColliders: THREE.Object3D[]
+  ): void {
+    const isTwoWheeler = v.config.kind === 'bici' || v.config.kind === 'moto';
+    const topSpeed = v.config.maxSpeed * (sprint ? 1.25 : 1);
+    const reverseMax = v.config.maxSpeed * 0.42;
+    const accelRate =
+      v.config.kind === 'bici'
+        ? 11
+        : v.config.kind === 'moto'
+        ? 18
+        : v.config.kind === 'auto'
+        ? 16
+        : 11;
+
+    const moveToward = (cur: number, target: number, maxDelta: number) => {
+      if (Math.abs(target - cur) <= maxDelta) return target;
+      return cur + Math.sign(target - cur) * maxDelta;
+    };
+
+    if (handbrake) {
+      v.signedSpeed = moveToward(v.signedSpeed, 0, Math.max(22, topSpeed * 2.8) * dt);
+    } else if (forward > 0) {
+      const rate = v.signedSpeed < -0.4 ? Math.max(20, accelRate * 2.0) : accelRate;
+      v.signedSpeed = Math.min(topSpeed, v.signedSpeed + rate * dt);
+    } else if (forward < 0) {
+      const rate = v.signedSpeed > 0.4 ? Math.max(22, accelRate * 2.2) : accelRate * 0.72;
+      v.signedSpeed = Math.max(-reverseMax, v.signedSpeed - rate * dt);
+    } else {
+      v.signedSpeed = moveToward(v.signedSpeed, 0, Math.max(4.5, accelRate * 0.45) * dt);
+    }
+
+    const steerInput = -right; // A => +1 (left), D => -1 (right)
+    const steerSmooth = 1 - Math.exp(-10 * dt);
+    v.steerAngle += (steerInput * 0.65 - v.steerAngle) * steerSmooth;
+
+    const absSpeed = Math.abs(v.signedSpeed);
+    const turnRadPerSec = THREE.MathUtils.degToRad(v.config.turnSpeedDeg);
+    const speedTurnFactor = isTwoWheeler
+      ? absSpeed > 0.25
+        ? clamp(absSpeed / Math.max(1.5, v.config.maxSpeed * 0.22), 0.45, 1.0)
+        : 0.42
+      : absSpeed > 0.15
+      ? clamp(absSpeed / 1.8, 0.25, 1.0)
+      : 0;
+    const reverseSign = v.signedSpeed < -0.15 ? -1 : 1;
+    v.yaw += steerInput * turnRadPerSec * speedTurnFactor * reverseSign * dt;
+
+    const fwdX = -Math.sin(v.yaw);
+    const fwdZ = -Math.cos(v.yaw);
+    const prevX = v.pos.x;
+    const prevZ = v.pos.z;
+    v.pos.x += fwdX * v.signedSpeed * dt;
+    v.pos.z += fwdZ * v.signedSpeed * dt;
+
+    const bumperRadius = isTwoWheeler
+      ? Math.max(0.36, v.radius * 0.65)
+      : Math.max(0.55, v.radius * 0.72);
+    resolvePlayVehicleHorizontalCollisions(
+      v.pos,
+      bumperRadius,
+      v.height,
+      0.45,
+      DEFAULT_PLAY_CONFIG.maxSlopeCos,
+      nonVehicleColliders
+    );
+
+    const padVx = Math.min(bumperRadius, Math.max(0, this.dim.x * 0.45));
+    const padVz = Math.min(bumperRadius, Math.max(0, this.dim.y * 0.45));
+    const clampedX = clamp(v.pos.x, padVx, Math.max(padVx, this.dim.x - padVx));
+    const clampedZ = clamp(v.pos.z, -Math.max(padVz, this.dim.y - padVz), -padVz);
+    if (
+      Math.abs(clampedX - v.pos.x) > 0.002 ||
+      Math.abs(clampedZ - v.pos.z) > 0.002
+    ) {
+      v.signedSpeed *= 0.45;
+    }
+    v.pos.x = clampedX;
+    v.pos.z = clampedZ;
+
+    // Ground & ramp height tracking (supports parametric/sculpted terrain)
+    const useTerrain = this.terrain.enabled && this.workspaceMode === '3d';
+    const vehFloorY = useTerrain ? this.sampleTerrainWorldY(v.pos.x, v.pos.z) : 0;
+    const supportY = sampleGroundSupportY(
+      v.pos.x,
+      v.pos.z,
+      v.pos.y,
+      0.55,
+      nonVehicleColliders,
+      DEFAULT_PLAY_CONFIG,
+      undefined,
+      undefined,
+      vehFloorY
+    );
+    const effectiveGround = Math.max(vehFloorY, supportY ?? vehFloorY);
+    if (this.playModeState.gravityEnabled) {
+      if (
+        v.grounded &&
+        supportY !== null &&
+        Math.abs(v.pos.y - effectiveGround) < (useTerrain ? 0.42 : 0.16)
+      ) {
+        v.pos.y = effectiveGround;
+        v.velY = 0;
+        v.grounded = true;
+      } else {
+        v.velY = Math.max(-24, v.velY - 22 * dt);
+        v.pos.y += v.velY * dt;
+        if (v.pos.y <= effectiveGround + 0.03 && v.velY <= 0) {
+          v.pos.y = effectiveGround;
+          v.velY = 0;
+          v.grounded = true;
+        } else if (
+          supportY !== null &&
+          v.pos.y < effectiveGround &&
+          effectiveGround - v.pos.y <= 0.55
+        ) {
+          v.pos.y = effectiveGround;
+          v.velY = 0;
+          v.grounded = true;
+        } else {
+          v.grounded = false;
+        }
+      }
+    } else {
+      v.velY = 0;
+      v.grounded = Math.abs(v.pos.y - effectiveGround) <= 0.08;
+    }
+
+    const actualStepDist = Math.hypot(v.pos.x - prevX, v.pos.z - prevZ);
+    const signedStepDist =
+      actualStepDist * (v.signedSpeed >= 0 ? 1 : -1);
+    v.wheelSpin += signedStepDist / Math.max(0.14, v.wheelRadius);
+
+    // Expressive banking / suspension tilt + terrain slope alignment
+    const slopeTilt =
+      useTerrain && v.grounded
+        ? this.computeTerrainSlopeTilt(
+            v.pos.x,
+            v.pos.z,
+            v.yaw,
+            Math.max(0.55, v.radius * 0.65),
+            Math.max(0.35, v.radius * 0.42)
+          )
+        : { pitch: 0, roll: 0 };
+    const targetBank =
+      slopeTilt.roll +
+      (isTwoWheeler
+        ? steerInput *
+          clamp(absSpeed / Math.max(2, v.config.maxSpeed), 0, 1) *
+          0.24
+        : -steerInput *
+          clamp(absSpeed / Math.max(3, v.config.maxSpeed), 0, 1) *
+          0.045);
+    const targetPitch =
+      slopeTilt.pitch +
+      (forward !== 0 ? (forward > 0 ? -0.025 : 0.025) : 0) *
+        (handbrake ? 1.4 : 1);
+    const tiltBlend = 1 - Math.exp(-8 * dt);
+    v.bankRoll += (targetBank - v.bankRoll) * tiltBlend;
+    v.pitchTilt += (targetPitch - v.pitchTilt) * tiltBlend;
+
+    this.syncPlayVehicleTransforms(v);
+
+    // Subtle tire dust when driving briskly on ground
+    if (v.grounded && absSpeed > 2.6) {
+      this.playVehicleDustTimer += dt;
+      if (this.playVehicleDustTimer >= 0.14) {
+        this.playVehicleDustTimer = 0;
+        const rearX = v.pos.x - fwdX * (v.radius * 0.65);
+        const rearZ = v.pos.z - fwdZ * (v.radius * 0.65);
+        this.playParticles?.spawnLandingBurst(rearX, v.pos.y, rearZ, 0.28, false);
+      }
+    } else {
+      this.playVehicleDustTimer = 0;
+    }
+
+    // Gently steer chase camera yaw behind vehicle when driving unless dragging mouse
+    if (!this.lookDrag && absSpeed > 0.35) {
+      let dYaw = v.yaw - this.yaw;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      this.yaw += dYaw * (1 - Math.exp(-3.2 * dt));
+    }
+  }
+
+  private levelHasScoreTriggers(): boolean {
+    return (
+      this.objs.some(
+        (o) =>
+          (!o.g?.collectible && !!o.collectible && o.collectible.points !== 0) ||
+          !!o.triggers?.some((r) => r.enabled && r.action === 'add_score')
+      ) ||
+      this.grupos.some(
+        (g) =>
+          (!!g.collectible && g.collectible.points !== 0) ||
+          !!g.triggers?.some((r) => r.enabled && r.action === 'add_score')
+      )
+    );
+  }
+
+  private getPlayWorldBounds(): PlayWorldBounds {
+    const padX = Math.min(DEFAULT_PLAY_CONFIG.radius, Math.max(0, this.dim.x * 0.45));
+    const padZ = Math.min(DEFAULT_PLAY_CONFIG.radius, Math.max(0, this.dim.y * 0.45));
+    const useTerrain = this.terrain.enabled && this.workspaceMode === '3d';
+    const tBounds = useTerrain
+      ? getTerrainHeightBounds(this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid)
+      : { minY: 0, maxY: 0 };
+    return {
+      minX: padX,
+      maxX: Math.max(padX, this.dim.x - padX),
+      minZ: -Math.max(padZ, this.dim.y - padZ),
+      maxZ: -padZ,
+      minY: useTerrain ? Math.min(0, tBounds.minY) : 0,
+      maxY: Math.max(0, this.dim.z, tBounds.maxY + 4),
+      ...(useTerrain
+        ? {
+            sampleBaseFloorY: (wx: number, wz: number) =>
+              this.sampleTerrainWorldY(wx, wz),
+          }
+        : {}),
+    };
+  }
+
+  public startPlayMode(
+    startLevelIndex?: number,
+    options?: { fromCamera?: boolean; forceIntro?: boolean }
+  ): boolean {
+    if (this.playModeState.active) return true;
+    if (this.workspaceMode === '2d') {
+      this.callbacks.onToast('info', 'El modo Jugar está disponible en el espacio 3D.');
+      return false;
+    }
+
+    this.blurActiveUiElement();
+    if (this.meshEdit) this.exitMeshEditMode(true);
+    this.stopObjMotionPreview();
+    this.stopGroupMotionPreview();
+    this.stopKeyframeAnimation(true);
+    this.cancelSegmentMode();
+    this.cancelNoteMode();
+    this.setMarqueeMode(false);
+    this.pendingPlacement = null;
+    this.placingPlaySpawn = false;
+    this.placingPlayCheckpoint = false;
+    this.placingPlayGoal = false;
+    this.placingNpcWaypointUid = null;
+    if (this.terrainBrushCursor) this.terrainBrushCursor.visible = false;
+    this.relocatingMeasureVertex = null;
+    this.cancelarPuntoMedicion();
+    this.measureMode = false;
+    this.hideSnapMarker();
+
+    this.syncActiveLevelSnapshot();
+    const backedUpLevels = JSON.parse(
+      JSON.stringify(this.levels)
+    ) as LevelSerialized[];
+    const backedUpLevelIndex = this.activeLevelIndex;
+    const targetLevelIdx = clamp(
+      startLevelIndex ?? backedUpLevelIndex,
+      0,
+      Math.max(0, this.levels.length - 1)
+    );
+
+    // Backup exact Editor scene & camera state before Play mutates anything
+    this.playBackup = {
+      snap: this.snap(),
+      levels: backedUpLevels,
+      activeLevelIndex: backedUpLevelIndex,
+      startLevelIndex: targetLevelIdx,
+      reloadedSceneDuringPlay: false,
+      dirty: this.dirty,
+      camMode: this.M,
+      camPos: this.camera.position.clone(),
+      camTarget: this.controls.target.clone(),
+      yaw: this.yaw,
+      pitch: this.pitch,
+      fov: this.camera.fov,
+      sel: this.sel,
+      selG: this.selG,
+      marc: new Set(this.marc),
+    };
+
+    if (targetLevelIdx !== this.activeLevelIndex && this.levels[targetLevelIdx]) {
+      this.playBackup.reloadedSceneDuringPlay = true;
+      const savedMaxLives = this.playMaxLives;
+      const savedAvatar = { ...this.playAvatarConfig };
+      const savedHud = clonePlayHudConfig(this.playHud);
+      this.activeLevelIndex = targetLevelIdx;
+      this.loadSingleSheetScene(this.levels[targetLevelIdx].scene);
+      this.playMaxLives = savedMaxLives;
+      this.playAvatarConfig = savedAvatar;
+      this.playHud = savedHud;
+    }
+
+    // Hide editor selection overlays & gizmos during play
+    this.marc.clear();
+    this.resetMarcTransient();
+    this.marcVis();
+    this.elegir(null);
+    if (this.placementMarker) this.placementMarker.visible = false;
+    if (this.playSpawnMarker) this.playSpawnMarker.visible = false;
+    if (this.gizmoGroup) this.gizmoGroup.visible = false;
+
+    this.stopObjMotionPreview(false);
+    this.stopGroupMotionPreview(false);
+    this.stopNpcPreview(false);
+    this.refreshNpcPathGuide();
+
+    this.controls.enabled = false;
+    this.camera.fov = 65;
+    this.camera.updateProjectionMatrix();
+
+    this.resetPlayTriggerAndMotionState(true);
+    this.initPlayNpcs();
+    this.initPlayRtsState();
+
+    this.objs.forEach((o) => {
+      o.h.visible = true;
+    });
+    this.applySectionCutToObjects([]);
+    const colliders = collectPlayColliders(
+      this.objs,
+      this.playModeState.collideAllSolids,
+      this.playHiddenObjIds
+    );
+    const surfaceZones = collectPlaySurfaceZones(this.objs, this.playHiddenObjIds);
+    this.playDynamicBodies = createPlayDynamicBodies(this.objs, this.playHiddenObjIds);
+    const useFromCamera =
+      !!options?.fromCamera && targetLevelIdx === backedUpLevelIndex;
+    const worldBounds = this.getPlayWorldBounds();
+    const hasCustomSpawn = !!this.playSpawn;
+
+    let prefX = hasCustomSpawn
+      ? this.playSpawn!.x
+      : targetLevelIdx === backedUpLevelIndex && this.playBackup.camMode === 'c'
+      ? this.playBackup.camPos.x
+      : this.dim.x * 0.5;
+    let prefZ = hasCustomSpawn
+      ? -this.playSpawn!.y
+      : targetLevelIdx === backedUpLevelIndex && this.playBackup.camMode === 'c'
+      ? this.playBackup.camPos.z
+      : -Math.min(0.45, this.dim.y * 0.18);
+    let prefY: number | undefined = hasCustomSpawn ? this.playSpawn!.z : undefined;
+    let initYaw =
+      hasCustomSpawn && typeof this.playSpawn!.yaw === 'number'
+        ? this.playSpawn!.yaw
+        : 0;
+
+    if (useFromCamera) {
+      if (this.playBackup.camMode === 'c' || this.playBackup.camMode === 'v') {
+        prefX = this.playBackup.camPos.x;
+        prefZ = this.playBackup.camPos.z;
+        prefY =
+          this.playBackup.camMode === 'v'
+            ? Math.max(0, this.playBackup.camPos.y - DEFAULT_PLAY_CONFIG.eyeHeight)
+            : undefined;
+        initYaw = this.playBackup.yaw;
+      } else {
+        const tgt = this.playBackup.camTarget;
+        const pos = this.playBackup.camPos;
+        prefX = clamp(tgt.x, worldBounds.minX + 0.35, worldBounds.maxX - 0.35);
+        prefZ = clamp(tgt.z, worldBounds.minZ + 0.35, worldBounds.maxZ - 0.35);
+        prefY = Math.max(0, tgt.y);
+        const lx = tgt.x - pos.x;
+        const lz = tgt.z - pos.z;
+        if (Math.hypot(lx, lz) > 0.05) {
+          initYaw = Math.atan2(-lx, -lz);
+        }
+      }
+    }
+
+    const spawn = findSafePlaySpawn(
+      prefX,
+      prefZ,
+      colliders,
+      DEFAULT_PLAY_CONFIG,
+      this.playDynamicBodies,
+      surfaceZones,
+      prefY,
+      worldBounds
+    );
+
+    this.playSpawnPos.copy(spawn);
+    this.playRespawnPos.copy(spawn);
+    this.playRespawnYaw = initYaw;
+    this.playVisitedCheckpointIds.clear();
+    this.playActiveCheckpointId = null;
+    this.playDamageCooldown = 0;
+    this.playDamageFlashTimer = 0;
+
+    this.playBody.pos.copy(spawn);
+    this.playBody.vel.set(0, 0, 0);
+    this.playBody.grounded = true;
+    this.playBody.climbing = false;
+    this.playBody.coyoteTimer = 0.13;
+    this.playBody.jumpBufferTimer = 0;
+    this.playLavaTimer = 0;
+    this.playLavaWarned = false;
+    this.playJumpQueued = false;
+    this.playStepAccumulator = 0;
+    this.playParticles?.clear();
+    this.playCamShake.reset();
+    this.playLandImpactTimer = 0;
+    this.playLandImpactIntensity = 0;
+    this.playPickupAnimTimer = 0;
+    this.playFallPeakY = null;
+    this.yaw = initYaw;
+    this.pitch = -0.06;
+    this.playAvatarFacingYaw = initYaw;
+
+    if (this.playAvatar) {
+      this.scene.remove(this.playAvatar.root);
+      disposePlayAvatarRig(this.playAvatar);
+      this.playAvatar = null;
+    }
+    this.playAvatar = this.createConfiguredPlayAvatarRig();
+    this.playAvatar.root.visible = this.playModeState.perspective === 'third';
+    this.scene.add(this.playAvatar.root);
+
+    const activeLevelName = this.levels[this.activeLevelIndex]?.name || 'Nivel 1';
+    this.K = {};
+    this.orbitK = {};
+    this.lookDrag = null;
+    this.playModeState = {
+      ...this.playModeState,
+      active: true,
+      paused: false,
+      grounded: true,
+      climbing: false,
+      liquidState: 'none',
+      submerged: false,
+      pointerLocked: false,
+      lives: this.playMaxLives,
+      maxLives: this.playMaxLives,
+      score: 0,
+      hasScoreTriggers: this.levelHasScoreTriggers(),
+      elapsedTimeSec: 0,
+      timerMode: this.playHud.timerMode,
+      timerRemainingSec: this.playHud.timerStartSec,
+      coinsCollected: 0,
+      coinsTotal: this.playCoinsTotal,
+      keysCollected: 0,
+      keysTotal: this.playKeysTotal,
+      collectedKeys: [],
+      inventory: [],
+      selectedInventoryId: null,
+      variables: this.buildPlayVariableViews(),
+      hudConfig: clonePlayHudConfig(this.playHud),
+      activeMessage: null,
+      interactPrompt: null,
+      activeDialogue: null,
+      vehicleState: null,
+      rts: this.buildPlayRtsStateView(),
+      gameOver: false,
+      victory: false,
+      currentLevelIndex: this.activeLevelIndex,
+      totalLevels: Math.max(1, this.levels.length),
+      currentLevelName: activeLevelName,
+      hasGoalInLevel: !!this.playGoal,
+      activeCheckpointId: null,
+      activeCheckpointName: null,
+      checkpointsReached: 0,
+      checkpointsTotal: this.playCheckpoints.length,
+    };
+
+    const shouldRunIntro =
+      this.keyframes.length > 0 &&
+      !useFromCamera &&
+      (!!options?.forceIntro || !!this.kfPlayback.playIntroOnStart);
+
+    this.refreshPlayCheckpointMarkers();
+    this.refreshPlayGoalMarker();
+    this.rebuildFloorGuides();
+    this.refreshEditorGridsVisibility();
+    if (shouldRunIntro) {
+      this.beginPlayIntro();
+    } else {
+      this.playIntro = null;
+      this.playModeState.intro = null;
+      this.syncPlayCameraAndAvatar(0, 0, colliders);
+    }
+    this.emitPlayTelemetry(true, 0, 'none', false);
+    soundEngine.setSettings(this.soundSettings);
+    soundEngine.startAmbience(this.environment.preset, false);
+    this.playLogicOnceNodeIds.clear();
+    this.playLogicInsideObjIds.clear();
+    this.playLogicCooldowns.clear();
+    this.playLogicNpcModes.clear();
+    this.playLogicOrigNpcTriggers.clear();
+    this.playLogicOpenedDialogue = false;
+    this.firePlayLogicEvent('event_play_start');
+    this.needsRender = true;
+    this.emitState();
+    if (!shouldRunIntro) {
+      this.callbacks.onToast(
+        'success',
+        useFromCamera
+          ? 'Probando desde tu vista actual: WASD para caminar, Espacio para saltar.'
+          : this.levels.length > 1
+          ? `Jugando ${activeLevelName} (${this.activeLevelIndex + 1}/${this.levels.length}): WASD para caminar, Espacio para saltar.`
+          : 'Modo Jugar activo: WASD para caminar, Espacio para saltar, clic en el visor para mirar.'
+      );
+    }
+    return true;
+  }
+
+  private advanceToNextPlayLevel(): void {
+    const nextIdx = this.activeLevelIndex + 1;
+    const sourceLevels = this.playBackup?.levels || this.levels;
+    if (nextIdx >= sourceLevels.length) return;
+
+    if (this.playBackup) {
+      this.playBackup.reloadedSceneDuringPlay = true;
+    }
+
+    const prevLives = Math.max(1, this.playModeState.lives);
+    const savedMaxLives = this.playMaxLives;
+    const savedAvatar = { ...this.playAvatarConfig };
+    const savedHud = clonePlayHudConfig(this.playHud);
+    const savedPerspective = this.playModeState.perspective;
+    const savedGravity = this.playModeState.gravityEnabled;
+    const savedCollideAll = this.playModeState.collideAllSolids;
+    const savedPointerLocked = this.playModeState.pointerLocked;
+
+    this.activeLevelIndex = nextIdx;
+    this.loadSingleSheetScene(sourceLevels[nextIdx].scene);
+    this.playMaxLives = savedMaxLives;
+    this.playAvatarConfig = savedAvatar;
+    this.playHud = savedHud;
+
+    this.marc.clear();
+    this.resetMarcTransient();
+    this.marcVis();
+    this.elegir(null);
+    if (this.placementMarker) this.placementMarker.visible = false;
+    if (this.playSpawnMarker) this.playSpawnMarker.visible = false;
+    if (this.gizmoGroup) this.gizmoGroup.visible = false;
+
+    if (this.playAvatar && this.playAvatar.root.parent !== this.scene) {
+      this.scene.add(this.playAvatar.root);
+    }
+
+    this.resetPlayTriggerAndMotionState(false);
+    this.initPlayNpcs();
+    this.initPlayRtsState(true);
+    this.playInventoryLevelStart = this.cloneInventoryList(this.playInventory);
+    this.playKeyNamesLevelStart = [...this.playCollectedKeyNames];
+    this.playKeyEntriesLevelStart = this.playCollectedKeyEntries.map((e) => ({
+      ...e,
+    }));
+    this.playInventorySourceObjIds.clear();
+    this.playInventorySourceGroupIds.clear();
+    this.playCollectibleDropCooldowns.clear();
+    this.playCollectibleBuyWarnCooldowns.clear();
+    this.playCoinsCollected = 0;
+    this.playKeysCollected = 0;
+
+    const colliders = collectPlayColliders(
+      this.objs,
+      savedCollideAll,
+      this.playHiddenObjIds
+    );
+    const surfaceZones = collectPlaySurfaceZones(this.objs, this.playHiddenObjIds);
+    this.playDynamicBodies = createPlayDynamicBodies(this.objs, this.playHiddenObjIds);
+
+    const hasCustomSpawn = !!this.playSpawn;
+    const prefX = hasCustomSpawn ? this.playSpawn!.x : this.dim.x * 0.5;
+    const prefZ = hasCustomSpawn
+      ? -this.playSpawn!.y
+      : -Math.min(0.45, this.dim.y * 0.18);
+    const prefY = hasCustomSpawn ? this.playSpawn!.z : undefined;
+    const spawn = findSafePlaySpawn(
+      prefX,
+      prefZ,
+      colliders,
+      DEFAULT_PLAY_CONFIG,
+      this.playDynamicBodies,
+      surfaceZones,
+      prefY,
+      this.getPlayWorldBounds()
+    );
+    const initYaw =
+      hasCustomSpawn && typeof this.playSpawn!.yaw === 'number'
+        ? this.playSpawn!.yaw
+        : 0;
+
+    this.playSpawnPos.copy(spawn);
+    this.playRespawnPos.copy(spawn);
+    this.playRespawnYaw = initYaw;
+    this.playVisitedCheckpointIds.clear();
+    this.playActiveCheckpointId = null;
+    this.playDamageCooldown = 0.6;
+    this.playDamageFlashTimer = 0;
+
+    this.playBody.pos.copy(spawn);
+    this.playBody.vel.set(0, 0, 0);
+    this.playBody.grounded = true;
+    this.playBody.climbing = false;
+    this.playBody.coyoteTimer = 0.13;
+    this.playBody.jumpBufferTimer = 0;
+    this.playLavaTimer = 0;
+    this.playLavaWarned = false;
+    this.playJumpQueued = false;
+    this.playStepAccumulator = 0;
+    this.playParticles?.clear();
+    this.playCamShake.reset();
+    this.playLandImpactTimer = 0;
+    this.playLandImpactIntensity = 0;
+    this.playPickupAnimTimer = 0;
+    this.playFallPeakY = null;
+    this.yaw = initYaw;
+    this.pitch = -0.06;
+    this.playAvatarFacingYaw = initYaw;
+
+    const nextName = sourceLevels[nextIdx].name || `Nivel ${nextIdx + 1}`;
+    this.playModeState = {
+      active: true,
+      paused: false,
+      perspective: savedPerspective,
+      gravityEnabled: savedGravity,
+      collideAllSolids: savedCollideAll,
+      grounded: true,
+      climbing: false,
+      liquidState: 'none',
+      submerged: false,
+      pointerLocked: savedPointerLocked,
+      lives: prevLives,
+      maxLives: savedMaxLives,
+      score: this.playScore,
+      hasScoreTriggers: this.playModeState.hasScoreTriggers || this.levelHasScoreTriggers(),
+      elapsedTimeSec: this.playTimerSec,
+      timerMode: this.playHud.timerMode,
+      timerRemainingSec:
+        this.playHud.timerMode === 'countdown'
+          ? Math.max(0, this.playHud.timerStartSec - this.playTimerSec)
+          : this.playHud.timerStartSec,
+      coinsCollected: 0,
+      coinsTotal: this.playCoinsTotal,
+      keysCollected: 0,
+      keysTotal: this.playKeysTotal,
+      collectedKeys: [...this.playCollectedKeyNames],
+      inventory: this.cloneInventoryList(this.playInventory),
+      selectedInventoryId: this.playSelectedInventoryId,
+      variables: this.buildPlayVariableViews(),
+      hudConfig: clonePlayHudConfig(this.playHud),
+      activeMessage: null,
+      interactPrompt: null,
+      vehicleState: null,
+      gameOver: false,
+      victory: false,
+      currentLevelIndex: nextIdx,
+      totalLevels: sourceLevels.length,
+      currentLevelName: nextName,
+      hasGoalInLevel: !!this.playGoal,
+      activeCheckpointId: null,
+      activeCheckpointName: null,
+      checkpointsReached: 0,
+      checkpointsTotal: this.playCheckpoints.length,
+    };
+
+    this.refreshPlayCheckpointMarkers();
+    this.refreshPlayGoalMarker();
+    this.rebuildFloorGuides();
+    this.refreshEditorGridsVisibility();
+    this.syncPlayCameraAndAvatar(0, 0, colliders);
+    this.emitPlayTelemetry(true, 0, 'none', false);
+    soundEngine.playSfx('win');
+    soundEngine.updateAmbience({
+      active: true,
+      paused: false,
+      skyPreset: this.environment.preset,
+      submerged: false,
+    });
+    this.needsRender = true;
+    this.emitState();
+    this.callbacks.onToast(
+      'success',
+      `¡Nivel completado! Pasando a ${nextName} (${nextIdx + 1}/${sourceLevels.length}).`
+    );
+  }
+
+  public stopPlayMode(skipRestore = false): void {
+    if (!this.playModeState.active) return;
+
+    if (
+      typeof document !== 'undefined' &&
+      this.renderer &&
+      document.pointerLockElement === this.renderer.domElement
+    ) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // ignore
+      }
+    }
+
+    if (this.playAvatar) {
+      this.scene.remove(this.playAvatar.root);
+      disposePlayAvatarRig(this.playAvatar);
+      this.playAvatar = null;
+    }
+
+    this.K = {};
+    this.orbitK = {};
+    this.lookDrag = null;
+    this.playJumpQueued = false;
+    this.playStepAccumulator = 0;
+    this.playParticles?.clear();
+    this.playCamShake.reset();
+    this.playLandImpactTimer = 0;
+    this.playLandImpactIntensity = 0;
+    this.playPickupAnimTimer = 0;
+    this.playFallPeakY = null;
+    soundEngine.stopAmbience(skipRestore);
+    this.playLavaTimer = 0;
+    this.playLavaWarned = false;
+    this.playDamageCooldown = 0;
+    this.playDamageFlashTimer = 0;
+    this.playVisitedCheckpointIds.clear();
+    this.playActiveCheckpointId = null;
+    this.playDynamicBodies = [];
+    this.playScore = 0;
+    this.playCompletedQuestIds.clear();
+    this.playAllQuestsDoneNotified = false;
+    this.playGoalWarnCooldown = 0;
+    this.playTimerSec = 0;
+    this.playTimerExpired = false;
+    this.playCoinsCollected = 0;
+    this.playCoinsTotal = 0;
+    this.playKeysCollected = 0;
+    this.playKeysTotal = 0;
+    this.playCollectedKeyNames = [];
+    this.playCollectedKeyEntries = [];
+    this.playInventory = [];
+    this.playSelectedInventoryId = null;
+    this.playInventoryOrderCounter = 0;
+    this.playInventoryLevelStart = [];
+    this.playKeyNamesLevelStart = [];
+    this.playKeyEntriesLevelStart = [];
+    this.playInventorySourceObjIds.clear();
+    this.playInventorySourceGroupIds.clear();
+    this.playInventoryTemplates.clear();
+    this.playInventoryGroupTemplates.clear();
+    this.playCollectibleDropCooldowns.clear();
+    this.playCollectibleBuyWarnCooldowns.clear();
+    this.playVariables = {};
+    this.playCollectibleRespawns.clear();
+    this.playCollectibleTime = 0;
+    this.playActiveMessage = null;
+    this.playInteractPrompt = null;
+    this.playInteractQueued = false;
+    this.playGroundedCollider = null;
+    this.playHiddenObjIds.clear();
+    this.playHiddenGroupIds.clear();
+    this.playPurchasedKeys.clear();
+    this.playUnlockedUseKeys.clear();
+    this.playDeployedVehicleKeys.clear();
+    this.playInsideTriggerObjIds.clear();
+    this.playObjectInsideZoneMap.clear();
+    this.playObjectZonesPrimed = false;
+    this.playFiredOnceRuleIds.clear();
+    this.playRuleCooldowns.clear();
+    this.playMotionStates.clear();
+    this.playRuntimeMotions.clear();
+    this.playGroupRestPoses.clear();
+    this.clearActiveVehicleMount(false);
+    this.playVehicles = [];
+    this.resetPlayNpcs();
+    this.clearPlayRtsState();
+    this.playNpcUnlockedTrades.clear();
+    this.playNpcShopPurchases.clear();
+    this.playNpcLastActionNote = null;
+    this.playActiveDialogue = null;
+
+    const backup = this.playBackup;
+    this.playBackup = null;
+
+    if (!skipRestore && backup) {
+      this.levels = JSON.parse(JSON.stringify(backup.levels)) as LevelSerialized[];
+      this.activeLevelIndex = clamp(
+        backup.activeLevelIndex,
+        0,
+        Math.max(0, this.levels.length - 1)
+      );
+      if (backup.reloadedSceneDuringPlay && this.levels[this.activeLevelIndex]) {
+        const savedMaxLives = this.playMaxLives;
+        const savedAvatar = { ...this.playAvatarConfig };
+        const savedHud = clonePlayHudConfig(this.playHud);
+        this.loadSingleSheetScene(this.levels[this.activeLevelIndex].scene);
+        this.playMaxLives = savedMaxLives;
+        this.playAvatarConfig = savedAvatar;
+        this.playHud = savedHud;
+        this.histReset();
+      } else {
+        this.aplicarSnap(backup.snap);
+        const restoredSel =
+          backup.sel && this.objs.includes(backup.sel) ? backup.sel : null;
+        const restoredSelG =
+          !restoredSel && backup.selG && this.grupos.includes(backup.selG)
+            ? backup.selG
+            : null;
+        this.marc.clear();
+        backup.marc.forEach((o) => {
+          if (this.objs.includes(o)) this.marc.add(o);
+        });
+        this.marcVis();
+        this.elegir(restoredSel, restoredSelG);
+      }
+
+      this.syncEditorVisibility();
+
+      this.dirty = backup.dirty;
+      if (!backup.dirty && this.autoTimer) {
+        clearTimeout(this.autoTimer);
+        this.autoTimer = null;
+      }
+
+      this.M = backup.camMode;
+      this.camera.fov = backup.fov;
+      this.camera.updateProjectionMatrix();
+      this.camera.position.copy(backup.camPos);
+      this.controls.target.copy(backup.camTarget);
+      this.yaw = backup.yaw;
+      this.pitch = backup.pitch;
+      this.controls.enabled = this.M === 'o';
+      if (this.M === 'o') {
+        this.controls.update();
+      } else {
+        this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+      }
+      if (this.placementMarker) {
+        this.placementMarker.visible = !this.measureMode && !this.playModeState.active;
+      }
+    }
+
+    this.playLogicOrigNpcTriggers.forEach((orig, objId) => {
+      const target = this.objs.find((x) => x.id === objId);
+      if (target?.npc) {
+        target.npc.triggers = orig;
+      }
+    });
+    this.playLogicOrigNpcTriggers.clear();
+    this.playLogicNpcModes.clear();
+    this.playLogicOpenedDialogue = false;
+    this.playIntro = null;
+    this.playModeState = {
+      ...this.playModeState,
+      active: false,
+      paused: false,
+      climbing: false,
+      liquidState: 'none',
+      submerged: false,
+      pointerLocked: false,
+      lives: this.playMaxLives,
+      maxLives: this.playMaxLives,
+      score: 0,
+      hasScoreTriggers: this.levelHasScoreTriggers(),
+      elapsedTimeSec: 0,
+      timerMode: this.playHud.timerMode,
+      timerRemainingSec: this.playHud.timerStartSec,
+      coinsCollected: 0,
+      coinsTotal: 0,
+      keysCollected: 0,
+      keysTotal: 0,
+      collectedKeys: [],
+      inventory: [],
+      selectedInventoryId: null,
+      variables: this.buildPlayVariableViews(),
+      hudConfig: clonePlayHudConfig(this.playHud),
+      activeMessage: null,
+      interactPrompt: null,
+      activeDialogue: null,
+      vehicleState: null,
+      intro: null,
+      gameOver: false,
+      victory: false,
+      currentLevelIndex: this.activeLevelIndex,
+      totalLevels: Math.max(1, this.levels.length),
+      currentLevelName: this.levels[this.activeLevelIndex]?.name || 'Nivel 1',
+      hasGoalInLevel: !!this.playGoal,
+      activeCheckpointId: null,
+      activeCheckpointName: null,
+      checkpointsReached: 0,
+      checkpointsTotal: this.playCheckpoints.length,
+    };
+
+    this.refreshPlaySpawnMarker();
+    this.refreshPlayCheckpointMarkers();
+    this.refreshPlayGoalMarker();
+    this.refreshNpcPathGuide();
+    this.rebuildFloorGuides();
+    this.refreshEditorGridsVisibility();
+    this.needsRender = true;
+    this.emitState();
+  }
+
+  private refreshEditorGridsVisibility(): void {
+    const show = !this.playModeState.active;
+    if (this.terrainGridLines) {
+      this.terrainGridLines.visible = show;
+    }
+    if (this.spaceGroup) {
+      this.spaceGroup.traverse((c) => {
+        if (c.userData?.editorGridHelper) {
+          c.visible = show;
+        }
+      });
+    }
+    this.needsRender = true;
+  }
+
+  public restartPlayMode(currentLevelOnly = false): void {
+    if (!this.playModeState.active) return;
+    this.blurActiveUiElement();
+    const targetIdx = currentLevelOnly
+      ? this.activeLevelIndex
+      : (this.playBackup?.startLevelIndex ?? 0);
+
+    if (this.playBackup) {
+      if (
+        !this.playBackup.reloadedSceneDuringPlay &&
+        targetIdx === this.playBackup.activeLevelIndex
+      ) {
+        this.aplicarSnap(this.playBackup.snap);
+      } else if (this.playBackup.levels[targetIdx]) {
+        this.playBackup.reloadedSceneDuringPlay = true;
+        const savedMaxLives = this.playMaxLives;
+        const savedAvatar = { ...this.playAvatarConfig };
+        const savedHud = clonePlayHudConfig(this.playHud);
+        this.activeLevelIndex = targetIdx;
+        this.loadSingleSheetScene(this.playBackup.levels[targetIdx].scene);
+        this.playMaxLives = savedMaxLives;
+        this.playAvatarConfig = savedAvatar;
+        this.playHud = savedHud;
+      }
+      this.dirty = this.playBackup.dirty;
+      if (!this.playBackup.dirty && this.autoTimer) {
+        clearTimeout(this.autoTimer);
+        this.autoTimer = null;
+      }
+      this.marc.clear();
+      this.marcVis();
+      this.elegir(null);
+      if (this.playSpawnMarker) this.playSpawnMarker.visible = false;
+    }
+
+    this.resetPlayTriggerAndMotionState(!currentLevelOnly);
+    this.playActiveDialogue = null;
+    this.initPlayNpcs();
+    this.initPlayRtsState();
+    this.playCollectibleDropCooldowns.clear();
+    this.playCollectibleBuyWarnCooldowns.clear();
+    if (currentLevelOnly) {
+      this.playTimerSec = 0;
+      this.playTimerExpired = false;
+      this.playCoinsCollected = 0;
+      this.playKeysCollected = 0;
+      this.playInventory = this.cloneInventoryList(this.playInventoryLevelStart);
+      this.playCollectedKeyNames = [...this.playKeyNamesLevelStart];
+      this.playCollectedKeyEntries = this.playKeyEntriesLevelStart.map((e) => ({
+        ...e,
+      }));
+      this.playInventorySourceObjIds.clear();
+      this.playInventorySourceGroupIds.clear();
+      if (
+        this.playSelectedInventoryId &&
+        !this.playInventory.some((it) => it.id === this.playSelectedInventoryId)
+      ) {
+        this.playSelectedInventoryId = null;
+      }
+    }
+
+    const colliders = collectPlayColliders(
+      this.objs,
+      this.playModeState.collideAllSolids,
+      this.playHiddenObjIds
+    );
+    const surfaceZones = collectPlaySurfaceZones(this.objs, this.playHiddenObjIds);
+    this.playDynamicBodies = createPlayDynamicBodies(this.objs, this.playHiddenObjIds);
+    const hasCustomSpawn = !!this.playSpawn;
+    const prefX = hasCustomSpawn ? this.playSpawn!.x : this.dim.x * 0.5;
+    const prefZ = hasCustomSpawn
+      ? -this.playSpawn!.y
+      : -Math.min(0.45, this.dim.y * 0.18);
+    const prefY = hasCustomSpawn ? this.playSpawn!.z : undefined;
+    const spawn = findSafePlaySpawn(
+      prefX,
+      prefZ,
+      colliders,
+      DEFAULT_PLAY_CONFIG,
+      this.playDynamicBodies,
+      surfaceZones,
+      prefY,
+      this.getPlayWorldBounds()
+    );
+    const initYaw =
+      hasCustomSpawn && typeof this.playSpawn!.yaw === 'number'
+        ? this.playSpawn!.yaw
+        : 0;
+    this.playSpawnPos.copy(spawn);
+    this.playRespawnPos.copy(spawn);
+    this.playRespawnYaw = initYaw;
+    this.playVisitedCheckpointIds.clear();
+    this.playActiveCheckpointId = null;
+    this.playDamageCooldown = 0;
+    this.playDamageFlashTimer = 0;
+
+    this.playBody.pos.copy(spawn);
+    this.playBody.vel.set(0, 0, 0);
+    this.playBody.grounded = true;
+    this.playBody.climbing = false;
+    this.playBody.coyoteTimer = 0.13;
+    this.playBody.jumpBufferTimer = 0;
+    this.playLavaTimer = 0;
+    this.playLavaWarned = false;
+    this.playJumpQueued = false;
+    this.playStepAccumulator = 0;
+    this.playParticles?.clear();
+    this.playCamShake.reset();
+    this.playLandImpactTimer = 0;
+    this.playLandImpactIntensity = 0;
+    this.playPickupAnimTimer = 0;
+    this.playFallPeakY = null;
+    this.yaw = initYaw;
+    this.pitch = -0.06;
+    this.playAvatarFacingYaw = initYaw;
+    this.playIntro = null;
+    this.playModeState.intro = null;
+    this.playModeState.paused = false;
+    this.playModeState.grounded = true;
+    this.playModeState.climbing = false;
+    this.playModeState.liquidState = 'none';
+    this.playModeState.submerged = false;
+    this.playModeState.lives = this.playMaxLives;
+    this.playModeState.maxLives = this.playMaxLives;
+    this.playModeState.score = this.playScore;
+    this.playModeState.hasScoreTriggers = this.levelHasScoreTriggers();
+    this.playModeState.elapsedTimeSec = this.playTimerSec;
+    this.playModeState.timerMode = this.playHud.timerMode;
+    this.playModeState.timerRemainingSec =
+      this.playHud.timerMode === 'countdown'
+        ? Math.max(0, this.playHud.timerStartSec - this.playTimerSec)
+        : this.playHud.timerStartSec;
+    this.playModeState.coinsCollected = this.playCoinsCollected;
+    this.playModeState.coinsTotal = this.playCoinsTotal;
+    this.playModeState.keysCollected = this.playKeysCollected;
+    this.playModeState.keysTotal = this.playKeysTotal;
+    this.playModeState.collectedKeys = [...this.playCollectedKeyNames];
+    this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+    this.playModeState.selectedInventoryId = this.playSelectedInventoryId;
+    this.playModeState.variables = this.buildPlayVariableViews();
+    this.playModeState.quests = this.buildPlayQuestViews(false);
+    this.playModeState.hudConfig = clonePlayHudConfig(this.playHud);
+    this.playModeState.activeMessage = null;
+    this.playModeState.interactPrompt = null;
+    this.playModeState.activeDialogue = null;
+    this.playModeState.vehicleState = null;
+    this.playModeState.gameOver = false;
+    this.playModeState.victory = false;
+    this.playModeState.currentLevelIndex = this.activeLevelIndex;
+    this.playModeState.totalLevels = Math.max(
+      1,
+      this.playBackup?.levels.length ?? this.levels.length
+    );
+    this.playModeState.currentLevelName =
+      this.playBackup?.levels[this.activeLevelIndex]?.name ||
+      this.levels[this.activeLevelIndex]?.name ||
+      'Nivel 1';
+    this.playModeState.hasGoalInLevel = !!this.playGoal;
+    this.playModeState.activeCheckpointId = null;
+    this.playModeState.activeCheckpointName = null;
+    this.playModeState.checkpointsReached = 0;
+    this.playModeState.checkpointsTotal = this.playCheckpoints.length;
+
+    this.refreshPlayCheckpointMarkers();
+    this.refreshPlayGoalMarker();
+    this.syncPlayCameraAndAvatar(0, 0, colliders);
+    this.emitPlayTelemetry(true, 0, 'none', false);
+    soundEngine.updateAmbience({
+      active: true,
+      paused: false,
+      skyPreset: this.environment.preset,
+      submerged: false,
+    });
+    this.needsRender = true;
+    this.emitState();
+  }
+
+  public setPlayPaused(paused: boolean): void {
+    if (!this.playModeState.active) return;
+    if (this.playModeState.paused === paused) return;
+    if (!paused) this.blurActiveUiElement();
+    this.playModeState.paused = paused;
+    this.K = {};
+    this.playJumpQueued = false;
+    this.playInteractQueued = false;
+    if (
+      paused &&
+      typeof document !== 'undefined' &&
+      this.renderer &&
+      document.pointerLockElement === this.renderer.domElement
+    ) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // ignore
+      }
+    }
+    soundEngine.updateAmbience({
+      active: true,
+      paused:
+        paused || this.playModeState.gameOver || this.playModeState.victory,
+      skyPreset: this.environment.preset,
+      submerged: !!this.playModeState.submerged,
+    });
+    this.emitState();
+  }
+
+  public togglePlayPause(): void {
+    if (!this.playModeState.active) return;
+    this.setPlayPaused(!this.playModeState.paused);
+  }
+
+  public setPlayPerspective(perspective: PlayCameraPerspective): void {
+    this.blurActiveUiElement();
+    this.playPerspectiveBeforeVehicle = null;
+    if (this.playModeState.perspective === perspective) return;
+    this.playModeState.perspective = perspective;
+    if (this.playAvatar) {
+      this.playAvatar.root.visible = perspective === 'third';
+    }
+    if (this.playModeState.active) {
+      const colliders = collectPlayColliders(
+        this.objs,
+        this.playModeState.collideAllSolids,
+        this.playHiddenObjIds,
+        this.getActiveVehicleExcludedIds()
+      );
+      this.syncPlayCameraAndAvatar(0, 0, colliders);
+      this.needsRender = true;
+      this.emitState();
+    }
+  }
+
+  public togglePlayPerspective(): void {
+    this.setPlayPerspective(
+      this.playModeState.perspective === 'first' ? 'third' : 'first'
+    );
+  }
+
+  public selectPlayInventoryItem(itemId: string | null): void {
+    if (!this.playModeState.active) return;
+    const nextId =
+      itemId && this.playInventory.some((it) => it.id === itemId) ? itemId : null;
+    if (this.playSelectedInventoryId === nextId) return;
+    this.playSelectedInventoryId = nextId;
+    this.playModeState.selectedInventoryId = nextId;
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  public selectPlayInventorySlot(slotIndex: number): void {
+    if (!this.playModeState.active) return;
+    const item = this.playInventory[slotIndex];
+    if (!item) return;
+    const nextId = this.playSelectedInventoryId === item.id ? null : item.id;
+    this.selectPlayInventoryItem(nextId);
+  }
+
+  public dropPlayInventoryItem(itemId?: string | null): boolean {
+    if (
+      !this.playModeState.active ||
+      this.playModeState.paused ||
+      this.playModeState.gameOver ||
+      this.playModeState.victory
+    ) {
+      return false;
+    }
+    const resolvedId =
+      itemId !== undefined && itemId !== null
+        ? itemId
+        : this.playSelectedInventoryId ?? this.playInventory[0]?.id ?? null;
+    if (!resolvedId) return false;
+    const idx = this.playInventory.findIndex((it) => it.id === resolvedId);
+    if (idx < 0) return false;
+    const item = this.playInventory[idx];
+
+    const srcGroupList = this.playInventorySourceGroupIds.get(item.id);
+    const groupTpl = this.playInventoryGroupTemplates.get(item.id);
+    const srcList = this.playInventorySourceObjIds.get(item.id);
+    const tpl = this.playInventoryTemplates.get(item.id);
+    const isGroupDrop = Boolean((srcGroupList && srcGroupList.length > 0) || groupTpl);
+    const peekGroupId =
+      srcGroupList && srcGroupList.length > 0
+        ? srcGroupList[srcGroupList.length - 1]
+        : undefined;
+    const peekGroup =
+      peekGroupId !== undefined
+        ? this.grupos.find((g) => g.id === peekGroupId) || null
+        : null;
+    const peekGroupMembers = peekGroup ? this.miembros(peekGroup) : [];
+    const peekObjId =
+      !isGroupDrop && srcList && srcList.length > 0
+        ? srcList[srcList.length - 1]
+        : undefined;
+    const peekObj =
+      peekObjId !== undefined
+        ? this.objs.find((x) => x.id === peekObjId) || null
+        : null;
+    const isVehicleDrop = Boolean(
+      peekGroup?.vehicle?.enabled ||
+        peekGroupMembers.some((m) => !!m.vehicle?.enabled) ||
+        groupTpl?.vehicle?.enabled ||
+        groupTpl?.members.some((mt) => !!mt.vehicle?.enabled) ||
+        peekObj?.vehicle?.enabled ||
+        peekObj?.g?.vehicle?.enabled ||
+        tpl?.vehicle?.enabled
+    );
+
+    const colliders = collectPlayColliders(
+      this.objs,
+      this.playModeState.collideAllSolids,
+      this.playHiddenObjIds
+    );
+    const fx = -Math.sin(this.yaw);
+    const fz = -Math.cos(this.yaw);
+    const dropDist = isVehicleDrop ? 1.45 : 1.15;
+    const dropVec = new THREE.Vector3(
+      this.playBody.pos.x + fx * dropDist,
+      this.playBody.pos.y,
+      this.playBody.pos.z + fz * dropDist
+    );
+    clampPlayPosToWorldBounds(dropVec, this.getPlayWorldBounds());
+    const dropWorldX = dropVec.x;
+    const dropWorldZ = dropVec.z;
+    const dropFloorY =
+      this.terrain.enabled && this.workspaceMode === '3d'
+        ? this.sampleTerrainWorldY(dropWorldX, dropWorldZ)
+        : 0;
+    const groundY =
+      sampleGroundSupportY(
+        dropWorldX,
+        dropWorldZ,
+        Math.max(this.playBody.pos.y, dropFloorY) + 0.15,
+        0.55,
+        colliders,
+        DEFAULT_PLAY_CONFIG,
+        this.playDynamicBodies,
+        undefined,
+        dropFloorY
+      ) ?? Math.max(dropFloorY, this.playBody.pos.y);
+    const dropScenePos: Vec3 = {
+      x: +dropWorldX.toFixed(4),
+      y: +(-dropWorldZ).toFixed(4),
+      z: +(isVehicleDrop ? groundY : groundY + 0.3).toFixed(4),
+    };
+
+    if (isGroupDrop) {
+      const groupDropPos: Vec3 = {
+        x: +dropWorldX.toFixed(4),
+        y: +(-dropWorldZ).toFixed(4),
+        z: +(isVehicleDrop ? groundY : groundY + 0.08).toFixed(4),
+      };
+      const srcGid = srcGroupList?.pop();
+      const srcGroup =
+        srcGid !== undefined
+          ? this.grupos.find((g) => g.id === srcGid) || null
+          : null;
+      const srcMembers = srcGroup ? this.miembros(srcGroup) : [];
+      if (
+        srcGroup &&
+        srcMembers.length > 0 &&
+        this.playHiddenGroupIds.has(srcGroup.id) &&
+        !this.playCollectibleRespawns.has(this.groupKey(srcGroup.id))
+      ) {
+        const isGroupVehicle = Boolean(
+          srcGroup.vehicle?.enabled || srcMembers.some((m) => !!m.vehicle?.enabled)
+        );
+        srcMembers.forEach((m) => this.ap(m));
+        const curSum = this.summarizeObjectSet(srcMembers);
+        const dx = groupDropPos.x - curSum.center.x;
+        const dy = groupDropPos.y - curSum.center.y;
+        const dz = groupDropPos.z - curSum.center.z;
+        this.playHiddenGroupIds.delete(srcGroup.id);
+        if (isGroupVehicle) {
+          srcGroup.collectible = null;
+        } else if (srcGroup.collectible) {
+          srcGroup.collectible = {
+            ...srcGroup.collectible,
+            points: 0,
+            varName: '',
+            price: 0,
+          };
+        }
+        for (const m of srcMembers) {
+          m.p = {
+            x: +(m.p.x + dx).toFixed(4),
+            y: +(m.p.y + dy).toFixed(4),
+            z: +(m.p.z + dz).toFixed(4),
+          };
+          if (isGroupVehicle) {
+            m.collectible = null;
+            if (!m.isTriggerZone && !srcGroup.isTriggerZone) {
+              m.col = true;
+            }
+          }
+          this.playHiddenObjIds.delete(m.id);
+          m.h.visible = !(m.isTriggerZone || srcGroup.isTriggerZone);
+          this.ap(m);
+        }
+        const rest = buildGroupMotionRestPose(srcGroup, srcMembers);
+        if (rest) this.playGroupRestPoses.set(srcGroup.id, rest);
+        const gKey = this.groupKey(srcGroup.id);
+        this.playCollectibleDropCooldowns.set(gKey, 1.5);
+        if (isGroupVehicle) {
+          this.playPurchasedKeys.add(gKey);
+          this.playDeployedVehicleKeys.add(gKey);
+          if (srcGroup.vehicle?.enabled) {
+            this.upsertPlayVehicleForGroup(srcGroup);
+          }
+          for (const m of srcMembers) {
+            if (!m.vehicle?.enabled) continue;
+            this.playPurchasedKeys.add(m.id);
+            this.playDeployedVehicleKeys.add(m.id);
+            if (!srcGroup.vehicle?.enabled) {
+              this.upsertPlayVehicleForObject(m);
+            }
+          }
+        }
+      } else if (groupTpl && groupTpl.members.length > 0) {
+        const isVehTpl = Boolean(
+          groupTpl.vehicle?.enabled || groupTpl.members.some((mt) => !!mt.vehicle?.enabled)
+        );
+        const collCfg: ObjectCollectibleConfig = {
+          ...cloneCollectibleConfig(groupTpl.collectible)!,
+          points: 0,
+          varName: '',
+          respawnSec: 0,
+          price: 0,
+        };
+        const newGrp: SceneGroup = {
+          id: ++this.gcnt,
+          nombre: groupTpl.nombre || item.name,
+          lk: false,
+          gi: 0,
+          inc: 0,
+          collectible: isVehTpl ? null : collCfg,
+          ...(groupTpl.vehicle ? { vehicle: cloneVehicleConfig(groupTpl.vehicle) } : {}),
+        };
+        this.grupos.push(newGrp);
+        const spawnedMembers: SceneObject[] = [];
+        for (const mt of groupTpl.members) {
+          const memberPos: Vec3 = {
+            x: +(groupDropPos.x + mt.offset.x).toFixed(4),
+            y: +(groupDropPos.y + mt.offset.y).toFixed(4),
+            z: +(groupDropPos.z + mt.offset.z).toFixed(4),
+          };
+          const commonOpts: Partial<SceneObject> = {
+            nombre: mt.nombre,
+            p: memberPos,
+            d: { ...mt.d },
+            base: { ...mt.base },
+            co: mt.co,
+            wf: mt.wf,
+            opacity: mt.opacity,
+            shininess: mt.shininess,
+            specularColor: mt.specularColor,
+            surfaceEffect: mt.surfaceEffect,
+            pbr: clonePbrConfig(mt.pbr),
+            castShadow: mt.castShadow,
+            inc: mt.inc,
+            gi: mt.gi,
+            roll: mt.roll,
+            pts: mt.pts ? mt.pts.map((pt) => [...pt] as [number, number]) : null,
+            f0: mt.f0,
+            sg: mt.sg,
+            exacto: mt.exacto,
+            txt: mt.txt ? { ...mt.txt } : null,
+            tex: mt.tex ? { ...mt.tex } : null,
+            col: isVehTpl,
+            dyn: false,
+            climbable: false,
+            hazard: false,
+            g: newGrp,
+            ...(mt.vehicle ? { vehicle: cloneVehicleConfig(mt.vehicle) } : {}),
+          };
+          let mObj: SceneObject | null = null;
+          if (mt.tipo === 'Malla' && mt.mesh && this.meshLib[mt.mesh]) {
+            const mEntry = this.meshLib[mt.mesh];
+            mObj = this.crearMalla(mEntry.obj, mEntry.mtl, mt.mesh, commonOpts);
+          } else {
+            const shapeTipo: ShapeType =
+              mt.tipo !== 'Malla' && mt.tipo !== 'Punto' && mt.tipo !== 'Segmento'
+                ? mt.tipo
+                : 'Cubo';
+            mObj = this.addPrim(shapeTipo, commonOpts);
+          }
+          if (mObj) {
+            mObj.g = newGrp;
+            if (isVehTpl) {
+              mObj.collectible = null;
+              mObj.col = true;
+            }
+            const hasMtl =
+              mObj.tipo === 'Malla' && !!(mObj.mesh && this.meshLib[mObj.mesh]?.mtl);
+            this.paint(mObj, !hasMtl);
+            this.ap(mObj);
+            spawnedMembers.push(mObj);
+          }
+        }
+        if (isVehTpl && spawnedMembers.length > 0) {
+          const spawnedBox = this.getObjectsBox(spawnedMembers, new THREE.Box3());
+          if (!spawnedBox.isEmpty()) {
+            const lift = groundY - spawnedBox.min.y;
+            if (Math.abs(lift) > 0.001) {
+              for (const m of spawnedMembers) {
+                m.p = { ...m.p, z: +(m.p.z + lift).toFixed(4) };
+                this.ap(m);
+              }
+            }
+          }
+        }
+        const rest = buildGroupMotionRestPose(newGrp, spawnedMembers);
+        if (rest) this.playGroupRestPoses.set(newGrp.id, rest);
+        const gKey = this.groupKey(newGrp.id);
+        this.playCollectibleDropCooldowns.set(gKey, 1.5);
+        if (isVehTpl) {
+          this.playPurchasedKeys.add(gKey);
+          this.playDeployedVehicleKeys.add(gKey);
+          if (newGrp.vehicle?.enabled) {
+            this.upsertPlayVehicleForGroup(newGrp);
+          }
+          for (const m of spawnedMembers) {
+            if (!m.vehicle?.enabled) continue;
+            this.playPurchasedKeys.add(m.id);
+            this.playDeployedVehicleKeys.add(m.id);
+            if (!newGrp.vehicle?.enabled) {
+              this.upsertPlayVehicleForObject(m);
+            }
+          }
+        }
+      }
+    } else {
+      const srcId = srcList?.pop();
+      let droppedObj: SceneObject | null = srcId
+        ? this.objs.find((x) => x.id === srcId) || null
+        : null;
+
+      if (
+        droppedObj &&
+        this.playHiddenObjIds.has(droppedObj.id) &&
+        !this.playCollectibleRespawns.has(droppedObj.id)
+      ) {
+        const isVehPart = !!droppedObj.vehicle?.enabled || !!droppedObj.g?.vehicle?.enabled;
+        if (droppedObj.g?.vehicle?.enabled) {
+          const grpMembers = this.miembros(droppedObj.g);
+          grpMembers.forEach((m) => this.ap(m));
+          const grpSum = this.summarizeObjectSet(grpMembers);
+          const dx = dropScenePos.x - grpSum.center.x;
+          const dy = dropScenePos.y - grpSum.center.y;
+          const dz = groundY - grpSum.center.z;
+          this.playHiddenGroupIds.delete(droppedObj.g.id);
+          for (const m of grpMembers) {
+            m.p = {
+              x: +(m.p.x + dx).toFixed(4),
+              y: +(m.p.y + dy).toFixed(4),
+              z: +(m.p.z + dz).toFixed(4),
+            };
+            m.collectible = null;
+            if (!m.isTriggerZone && !droppedObj.g.isTriggerZone) {
+              m.col = true;
+            }
+            this.playHiddenObjIds.delete(m.id);
+            m.h.visible = !(m.isTriggerZone || droppedObj.g.isTriggerZone);
+            this.ap(m);
+          }
+        } else {
+          droppedObj.p = { ...dropScenePos };
+          if (isVehPart) {
+            droppedObj.collectible = null;
+            if (!droppedObj.isTriggerZone) {
+              droppedObj.col = true;
+            }
+          } else if (droppedObj.collectible) {
+            droppedObj.collectible = {
+              ...droppedObj.collectible,
+              points: 0,
+              varName: '',
+              price: 0,
+            };
+          }
+          this.playHiddenObjIds.delete(droppedObj.id);
+          droppedObj.h.visible = !droppedObj.isTriggerZone;
+          this.ap(droppedObj);
+        }
+      } else {
+        const isVehTpl = !!tpl?.vehicle?.enabled;
+        const collCfg: ObjectCollectibleConfig = tpl?.collectible
+          ? {
+              ...cloneCollectibleConfig(tpl.collectible)!,
+              points: 0,
+              varName: '',
+              respawnSec: 0,
+              price: 0,
+            }
+          : {
+              kind: item.kind,
+              points: 0,
+              keyName: item.kind === 'key' ? item.name : '',
+              varName: '',
+              varDelta: 1,
+              respawnSec: 0,
+              addToInventory: true,
+            };
+        if (tpl?.tipo === 'Malla' && tpl.mesh && this.meshLib[tpl.mesh]) {
+          const mEntry = this.meshLib[tpl.mesh];
+          droppedObj = this.crearMalla(mEntry.obj, mEntry.mtl, tpl.mesh, {
+            nombre: tpl.nombre || item.name,
+            p: { ...dropScenePos },
+            d: { ...tpl.d },
+            co: tpl.co || item.color,
+            inc: tpl.inc,
+            gi: tpl.gi,
+            roll: tpl.roll,
+            col: isVehTpl,
+            dyn: false,
+            climbable: false,
+            hazard: false,
+            collectible: isVehTpl ? null : collCfg,
+            ...(tpl.vehicle ? { vehicle: cloneVehicleConfig(tpl.vehicle) } : {}),
+          });
+        } else {
+          const shapeTipo: ShapeType =
+            tpl &&
+            tpl.tipo !== 'Malla' &&
+            tpl.tipo !== 'Punto' &&
+            tpl.tipo !== 'Segmento'
+              ? tpl.tipo
+              : item.kind === 'gem'
+              ? 'Pirámide'
+              : item.kind === 'coin'
+              ? 'Cilindro'
+              : 'Cubo';
+          droppedObj = this.addPrim(shapeTipo, {
+            nombre: tpl?.nombre || item.name,
+            p: { ...dropScenePos },
+            d: tpl ? { ...tpl.d } : { x: 0.34, y: 0.34, z: 0.34 },
+            co: tpl?.co || item.color || '#a855f7',
+            inc: tpl?.inc ?? (item.kind === 'coin' ? 90 : 35),
+            gi: tpl?.gi ?? 45,
+            roll: tpl?.roll ?? 0,
+            col: isVehTpl,
+            dyn: false,
+            climbable: false,
+            hazard: false,
+            collectible: isVehTpl ? null : collCfg,
+            ...(tpl?.vehicle ? { vehicle: cloneVehicleConfig(tpl.vehicle) } : {}),
+          });
+        }
+      }
+
+      if (droppedObj) {
+        if (droppedObj.g?.vehicle?.enabled) {
+          const gKey = this.groupKey(droppedObj.g.id);
+          droppedObj.collectible = null;
+          this.playPurchasedKeys.add(droppedObj.id);
+          this.playPurchasedKeys.add(gKey);
+          this.playDeployedVehicleKeys.add(droppedObj.id);
+          this.playDeployedVehicleKeys.add(gKey);
+          this.playCollectibleDropCooldowns.set(gKey, 1.5);
+          this.upsertPlayVehicleForGroup(droppedObj.g);
+        } else if (droppedObj.vehicle?.enabled) {
+          droppedObj.collectible = null;
+          droppedObj.col = !droppedObj.isTriggerZone;
+          this.ap(droppedObj);
+          const box = new THREE.Box3().setFromObject(droppedObj.h);
+          if (!box.isEmpty()) {
+            const lift = groundY - box.min.y;
+            if (Math.abs(lift) > 0.001) {
+              droppedObj.p = {
+                ...droppedObj.p,
+                z: +(droppedObj.p.z + lift).toFixed(4),
+              };
+              this.ap(droppedObj);
+            }
+          }
+          this.playPurchasedKeys.add(droppedObj.id);
+          this.playDeployedVehicleKeys.add(droppedObj.id);
+          this.upsertPlayVehicleForObject(droppedObj);
+        }
+        this.playCollectibleDropCooldowns.set(droppedObj.id, 1.5);
+      }
+    }
+
+    item.count -= 1;
+    if (item.count <= 0) {
+      this.playInventory.splice(idx, 1);
+      if (this.playSelectedInventoryId === item.id) {
+        this.playSelectedInventoryId =
+          this.playInventory[idx]?.id ?? this.playInventory[idx - 1]?.id ?? null;
+      }
+    }
+
+    if (item.kind === 'key') {
+      this.playKeysCollected = Math.max(0, this.playKeysCollected - 1);
+      const kNorm = this.normalizeKeyToken(item.name);
+      const entryIdx = this.playCollectedKeyEntries.findIndex(
+        (e) =>
+          this.normalizeKeyToken(e.keyName) === kNorm ||
+          this.normalizeKeyToken(e.objName) === kNorm
+      );
+      if (entryIdx >= 0) {
+        this.playCollectedKeyEntries.splice(entryIdx, 1);
+        this.playCollectedKeyNames.splice(entryIdx, 1);
+      }
+    } else if (item.kind === 'coin') {
+      this.playCoinsCollected = Math.max(0, this.playCoinsCollected - 1);
+    }
+
+    this.playModeState.coinsCollected = this.playCoinsCollected;
+    this.playModeState.keysCollected = this.playKeysCollected;
+    this.playModeState.collectedKeys = [...this.playCollectedKeyNames];
+    this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+    this.playModeState.selectedInventoryId = this.playSelectedInventoryId;
+
+    this.playParticles?.spawnPickupBurst(
+      item.kind,
+      dropWorldX,
+      groundY + 0.35,
+      dropWorldZ,
+      item.color
+    );
+    soundEngine.playSfx('push');
+    this.callbacks.onToast('info', `📦 Sacaste "${item.name}" del inventario`);
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+    this.needsRender = true;
+    return true;
+  }
+
+  public setPlayGravityEnabled(enabled: boolean): void {
+    this.blurActiveUiElement();
+    this.playModeState.gravityEnabled = enabled;
+    if (!enabled && this.playBody.vel.y < 0) {
+      this.playBody.vel.y = 0;
+    }
+    this.emitState();
+  }
+
+  public setPlayCollideAllSolids(collideAll: boolean): void {
+    this.blurActiveUiElement();
+    this.playModeState.collideAllSolids = collideAll;
+    this.emitState();
+  }
+
+  public setSoundSettings(patch: Partial<PlaySoundSettings>): void {
+    const next: PlaySoundSettings = {
+      enabled:
+        typeof patch.enabled === 'boolean'
+          ? patch.enabled
+          : this.soundSettings.enabled,
+      masterVolume: clamp(
+        typeof patch.masterVolume === 'number' && Number.isFinite(patch.masterVolume)
+          ? patch.masterVolume
+          : this.soundSettings.masterVolume,
+        0,
+        1
+      ),
+      sfxVolume: clamp(
+        typeof patch.sfxVolume === 'number' && Number.isFinite(patch.sfxVolume)
+          ? patch.sfxVolume
+          : this.soundSettings.sfxVolume,
+        0,
+        1
+      ),
+      ambienceVolume: clamp(
+        typeof patch.ambienceVolume === 'number' && Number.isFinite(patch.ambienceVolume)
+          ? patch.ambienceVolume
+          : this.soundSettings.ambienceVolume,
+        0,
+        1
+      ),
+      ambiencePreset: patch.ambiencePreset ?? this.soundSettings.ambiencePreset,
+    };
+    this.soundSettings = next;
+    saveLocalSoundSettings(next);
+    soundEngine.setSettings(next);
+    if (this.playModeState.active) {
+      soundEngine.updateAmbience({
+        active: true,
+        paused:
+          this.playModeState.paused ||
+          this.playModeState.gameOver ||
+          this.playModeState.victory,
+        skyPreset: this.environment.preset,
+        submerged: !!this.playModeState.submerged,
+      });
+    }
+    this.emitState();
+  }
+
+  public toggleSoundMuted(): void {
+    this.setSoundSettings({ enabled: !this.soundSettings.enabled });
+  }
+
+  public triggerPlayJump(): void {
+    if (
+      !this.playModeState.active ||
+      this.playModeState.paused ||
+      this.playModeState.gameOver ||
+      this.playModeState.victory
+    ) {
+      return;
+    }
+    this.playJumpQueued = true;
+  }
+
+  public triggerPlayInteract(): void {
+    if (
+      !this.playModeState.active ||
+      this.playModeState.paused ||
+      this.playModeState.gameOver ||
+      this.playModeState.victory
+    ) {
+      return;
+    }
+    if (this.playActiveDialogue) {
+      this.advancePlayDialogue();
+      return;
+    }
+    if (this.playRtsOrderMenu.open) {
+      this.closePlayRtsOrderMenu();
+      return;
+    }
+    if (this.playRtsTrainingBuildingIdx !== null) {
+      this.closePlayRtsTraining();
+      return;
+    }
+    if (this.playRtsBuildActive) {
+      this.tryPlacePlayRtsBuilding();
+      return;
+    }
+    if (this.playRtsAimBuilding && this.playRtsAimBuilding.trainable.length > 0) {
+      this.openPlayRtsTraining(this.playRtsAimBuilding.buildingIndex);
+      return;
+    }
+    if (this.playRtsAimUnit) {
+      this.openPlayRtsOrderMenu('single', this.playRtsAimUnit.unitId);
+      return;
+    }
+    this.playInteractQueued = true;
+  }
+
+  public triggerPlayPush(): void {
+    if (
+      !this.playModeState.active ||
+      this.playModeState.paused ||
+      this.playModeState.gameOver ||
+      this.playModeState.victory
+    ) {
+      return;
+    }
+    const res = pushNearestDynamicBody(
+      this.playBody.pos,
+      this.yaw,
+      this.playDynamicBodies,
+      DEFAULT_PLAY_CONFIG
+    );
+    if (res.pushed) {
+      soundEngine.playSfx('push');
+    } else if (!res.hasDynamicObjects) {
+      this.callbacks.onToast(
+        'info',
+        'Activá "Empujable / Física dinámica" en un objeto del Editor para poder empujarlo.'
+      );
+    }
+  }
+
+  private applyPlayDamage(
+    amount: number,
+    source: 'lava' | 'hazard' | 'fall' | 'npc_chase',
+    colliders: THREE.Object3D[],
+    surfaceZones: ReturnType<typeof collectPlaySurfaceZones>,
+    objName?: string,
+    respawnToCheckpoint = false,
+    customMessage?: string
+  ): 'gameover' | 'damaged' {
+    const nextLives = Math.max(0, this.playModeState.lives - amount);
+    this.playModeState.lives = nextLives;
+    this.playDamageCooldown = 1.25;
+    this.playDamageFlashTimer = 0.55;
+    this.playCamShake.addImpact(0.78, 'damage');
+    this.playLavaTimer = 0;
+    this.playLavaWarned = false;
+
+    if (source === 'fall') {
+      this.playActiveMessage = {
+        text: 'La caída ha sido muy grave',
+        tone: 'error',
+        expiresAt: performance.now() + 3400,
+      };
+      this.playModeState.activeMessage = {
+        text: 'La caída ha sido muy grave',
+        tone: 'error',
+      };
+    }
+
+    if (nextLives <= 0) {
+      this.playModeState.gameOver = true;
+      this.K = {};
+      this.playJumpQueued = false;
+      this.playInteractQueued = false;
+      if (source === 'npc_chase' && customMessage?.trim()) {
+        this.playActiveMessage = {
+          text: customMessage.trim(),
+          tone: 'error',
+          expiresAt: performance.now() + 3800,
+        };
+        this.playModeState.activeMessage = {
+          text: customMessage.trim(),
+          tone: 'error',
+        };
+      }
+      soundEngine.playSfx('gameover');
+      soundEngine.updateAmbience({
+        active: true,
+        paused: true,
+        skyPreset: this.environment.preset,
+        submerged: false,
+      });
+      if (
+        typeof document !== 'undefined' &&
+        this.renderer &&
+        document.pointerLockElement === this.renderer.domElement
+      ) {
+        try {
+          document.exitPointerLock?.();
+        } catch {
+          // ignore
+        }
+      }
+      this.callbacks.onToast(
+        'error',
+        source === 'fall'
+          ? '⚠️ La caída ha sido muy grave. ¡Te quedaste sin corazones!'
+          : source === 'npc_chase'
+          ? `¡Te atrapó ${objName || 'un personaje'} y te quedaste sin corazones!`
+          : '¡Te quedaste sin corazones! Presioná Reintentar o R para volver a empezar.'
+      );
+      this.emitPlayTelemetry(true, 0, 'none', false);
+      this.emitState();
+      return 'gameover';
+    }
+
+    soundEngine.playSfx('hurt');
+
+    if (source === 'lava' || respawnToCheckpoint) {
+      this.clearActiveVehicleMount(true);
+      const respawn = findSafePlaySpawn(
+        this.playRespawnPos.x,
+        this.playRespawnPos.z,
+        colliders,
+        DEFAULT_PLAY_CONFIG,
+        this.playDynamicBodies,
+        surfaceZones,
+        this.playRespawnPos.y,
+        this.getPlayWorldBounds()
+      );
+      this.playBody.pos.copy(respawn);
+      this.playBody.vel.set(0, 0, 0);
+      this.playBody.grounded = true;
+      this.playBody.climbing = false;
+      this.playFallPeakY = null;
+      this.playTeleportGraceTimer = 0.7;
+      this.yaw = this.playRespawnYaw;
+      this.playAvatarFacingYaw = this.playRespawnYaw;
+      const cpLabel = this.playModeState.activeCheckpointName;
+      if (source === 'lava') {
+        this.callbacks.onToast(
+          'warning',
+          cpLabel
+            ? `¡Perdiste 1 corazón en la lava! Volvés a "${cpLabel}" (${nextLives}/${this.playModeState.maxLives}).`
+            : `¡Perdiste 1 corazón en la lava! Volvés al inicio (${nextLives}/${this.playModeState.maxLives}).`
+        );
+      } else {
+        const msgText =
+          customMessage?.trim() ||
+          (cpLabel
+            ? `¡Te atrapó ${objName || 'el guardia'}! Perdiste ${amount} ${
+                amount === 1 ? 'corazón' : 'corazones'
+              } y volvés a "${cpLabel}".`
+            : `¡Te atrapó ${objName || 'el guardia'}! Perdiste ${amount} ${
+                amount === 1 ? 'corazón' : 'corazones'
+              } y volvés al inicio.`);
+        this.playActiveMessage = {
+          text: msgText,
+          tone: 'error',
+          expiresAt: performance.now() + 3200,
+        };
+        this.playModeState.activeMessage = {
+          text: msgText,
+          tone: 'error',
+        };
+        this.callbacks.onToast(
+          'warning',
+          `${msgText} (${nextLives}/${this.playModeState.maxLives})`
+        );
+      }
+    } else if (source === 'fall') {
+      this.callbacks.onToast(
+        'warning',
+        `⚠️ La caída ha sido muy grave (-1 corazón · ${nextLives}/${this.playModeState.maxLives}).`
+      );
+    } else if (source === 'npc_chase') {
+      const msgText =
+        customMessage?.trim() ||
+        `¡Te atrapó ${objName || 'un personaje'}! -${amount} ${
+          amount === 1 ? 'corazón' : 'corazones'
+        }`;
+      this.playActiveMessage = {
+        text: msgText,
+        tone: 'error',
+        expiresAt: performance.now() + 2800,
+      };
+      this.playModeState.activeMessage = {
+        text: msgText,
+        tone: 'error',
+      };
+      this.callbacks.onToast(
+        'warning',
+        `${msgText} (${nextLives}/${this.playModeState.maxLives}).`
+      );
+    } else {
+      this.callbacks.onToast(
+        'warning',
+        `¡Te dañó ${objName || 'una trampa'}! -1 corazón (${nextLives}/${this.playModeState.maxLives}).`
+      );
+    }
+
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+    return 'damaged';
+  }
+
+  private triggerPlayVictory(): void {
+    const totalLvls = this.playBackup?.levels.length ?? this.levels.length;
+    if (this.activeLevelIndex < totalLvls - 1) {
+      this.advanceToNextPlayLevel();
+      return;
+    }
+    this.playModeState.victory = true;
+    this.K = {};
+    if (this.playGoal) {
+      this.playParticles?.spawnMilestoneBurst(
+        this.playGoal.x,
+        this.playGoal.z + 1.0,
+        -this.playGoal.y,
+        true
+      );
+    }
+    this.playJumpQueued = false;
+    this.playInteractQueued = false;
+    if (
+      typeof document !== 'undefined' &&
+      this.renderer &&
+      document.pointerLockElement === this.renderer.domElement
+    ) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // ignore
+      }
+    }
+    playGameChime('win');
+    soundEngine.updateAmbience({
+      active: true,
+      paused: true,
+      skyPreset: this.environment.preset,
+      submerged: false,
+    });
+    const colliders = collectPlayColliders(
+      this.objs,
+      this.playModeState.collideAllSolids,
+      this.playHiddenObjIds
+    );
+    this.syncPlayCameraAndAvatar(0, 0, colliders);
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+    this.callbacks.onToast(
+      'success',
+      totalLvls > 1
+        ? `¡Completaste los ${totalLvls} niveles!`
+        : '¡Llegaste a la meta del nivel!'
+    );
+  }
+
+  private resolveTriggerTarget(
+    targetId: string | null | undefined,
+    fallbackSource:
+      | { kind: 'obj'; obj: SceneObject }
+      | { kind: 'group'; group: SceneGroup; members: SceneObject[] }
+  ):
+    | { kind: 'obj'; key: string; obj: SceneObject }
+    | { kind: 'group'; key: string; group: SceneGroup; members: SceneObject[] } {
+    if (targetId) {
+      const grp = this.findGroupByKey(targetId);
+      if (grp) {
+        const ms = this.miembros(grp);
+        if (ms.length) {
+          return {
+            kind: 'group',
+            key: this.groupKey(grp.id),
+            group: grp,
+            members: ms,
+          };
+        }
+      }
+      const obj = this.objs.find((x) => x.id === targetId);
+      if (obj) {
+        return { kind: 'obj', key: obj.id, obj };
+      }
+    }
+    if (fallbackSource.kind === 'group') {
+      return {
+        kind: 'group',
+        key: this.groupKey(fallbackSource.group.id),
+        group: fallbackSource.group,
+        members: fallbackSource.members,
+      };
+    }
+    return { kind: 'obj', key: fallbackSource.obj.id, obj: fallbackSource.obj };
+  }
+
+  private executeTriggerRule(
+    source:
+      | { kind: 'obj'; obj: SceneObject }
+      | { kind: 'group'; group: SceneGroup; members: SceneObject[] },
+    rule: ObjectTriggerRule,
+    colliders: THREE.Object3D[],
+    surfaceZones: ReturnType<typeof collectPlaySurfaceZones>
+  ): { endedFrame: boolean; stateDirty: boolean } {
+    const sourceName =
+      source.kind === 'group' ? source.group.nombre : source.obj.nombre;
+    let stateDirty = false;
+    switch (rule.action) {
+      case 'message': {
+        const text = (rule.messageText || sourceName || 'Mensaje').trim();
+        const tone = rule.messageTone || 'info';
+        this.playActiveMessage = {
+          text,
+          tone,
+          expiresAt: performance.now() + 4200,
+        };
+        playGameChime('message');
+        stateDirty = true;
+        break;
+      }
+      case 'add_score': {
+        const delta = typeof rule.points === 'number' && Number.isFinite(rule.points)
+          ? Math.round(rule.points)
+          : 10;
+        this.playScore += delta;
+        this.playModeState.score = this.playScore;
+        this.playModeState.hasScoreTriggers = true;
+        playGameChime('score');
+        this.callbacks.onToast(
+          delta >= 0 ? 'success' : 'warning',
+          `${delta >= 0 ? `+${delta}` : delta} ${Math.abs(delta) === 1 ? 'punto' : 'puntos'} (Total: ${this.playScore})`
+        );
+        stateDirty = true;
+        break;
+      }
+      case 'var_op': {
+        const fallbackName = this.playHud.variables[0]?.name || '';
+        const targetVar = (rule.varName || fallbackName).trim();
+        if (targetVar) {
+          const cur = this.playVariables[targetVar] ?? 0;
+          const val =
+            typeof rule.varValue === 'number' && Number.isFinite(rule.varValue)
+              ? rule.varValue
+              : 1;
+          const next = rule.varOp === 'set' ? val : cur + val;
+          this.playVariables[targetVar] = next;
+          playGameChime('score');
+          this.callbacks.onToast('info', `${targetVar}: ${next}`);
+          stateDirty = true;
+        }
+        break;
+      }
+      case 'move_toggle': {
+        const resolved = this.resolveTriggerTarget(rule.targetObjId, source);
+        let activeMotion: ObjectMotionConfig;
+        if (resolved.kind === 'group') {
+          let rest = this.playGroupRestPoses.get(resolved.group.id);
+          if (!rest) {
+            resolved.members.forEach((m) => this.ap(m));
+            rest = buildGroupMotionRestPose(resolved.group, resolved.members) || undefined;
+            if (rest) this.playGroupRestPoses.set(resolved.group.id, rest);
+          }
+          const baseCenter = rest
+            ? rest.center
+            : this.summarizeObjectSet(resolved.members).center;
+          const hasTargetMotion = !!(
+            resolved.group.motion && resolved.group.motion.mode !== 'none'
+          );
+          const useRulePos = rule.moveMode === 'to_pos' || !hasTargetMotion;
+          if (useRulePos) {
+            const dest = rule.movePos ?? {
+              x: baseCenter.x,
+              y: baseCenter.y,
+              z: +(baseCenter.z + 2).toFixed(3),
+            };
+            const dur = clamp(
+              typeof rule.moveDurationSec === 'number' &&
+                Number.isFinite(rule.moveDurationSec)
+                ? rule.moveDurationSec
+                : 0.9,
+              0.15,
+              30
+            );
+            activeMotion = {
+              mode: 'pingpong',
+              startMode: 'trigger',
+              loop: 'once',
+              durationSec: dur,
+              pauseSec: 0,
+              delta: {
+                x: +(dest.x - baseCenter.x).toFixed(4),
+                y: +(dest.y - baseCenter.y).toFixed(4),
+                z: +(dest.z - baseCenter.z).toFixed(4),
+              },
+            };
+          } else {
+            activeMotion = resolved.group.motion!;
+          }
+          this.playRuntimeMotions.set(resolved.key, activeMotion);
+        } else {
+          const target = resolved.obj;
+          const hasTargetMotion = !!(target.motion && target.motion.mode !== 'none');
+          const useRulePos = rule.moveMode === 'to_pos' || !hasTargetMotion;
+          if (useRulePos) {
+            const dest = rule.movePos ?? {
+              x: target.p.x,
+              y: target.p.y,
+              z: +(target.p.z + 2).toFixed(3),
+            };
+            const dur = clamp(
+              typeof rule.moveDurationSec === 'number' &&
+                Number.isFinite(rule.moveDurationSec)
+                ? rule.moveDurationSec
+                : 0.9,
+              0.15,
+              30
+            );
+            activeMotion = {
+              mode: 'pingpong',
+              startMode: 'trigger',
+              loop: 'once',
+              durationSec: dur,
+              pauseSec: 0,
+              delta: {
+                x: +(dest.x - target.p.x).toFixed(4),
+                y: +(dest.y - target.p.y).toFixed(4),
+                z: +(dest.z - target.p.z).toFixed(4),
+              },
+            };
+          } else {
+            activeMotion = target.motion!;
+          }
+          this.playRuntimeMotions.set(resolved.key, activeMotion);
+        }
+
+        let st = this.playMotionStates.get(resolved.key);
+        if (!st) {
+          st = createInitialMotionRuntime(activeMotion);
+          this.playMotionStates.set(resolved.key, st);
+        }
+        const op = rule.targetOp || 'toggle';
+        if (op === 'activate') {
+          st.active = true;
+          st.direction = 1;
+          st.done = false;
+        } else if (op === 'reverse') {
+          st.active = true;
+          st.direction = -1;
+          st.done = false;
+        } else if (op === 'reset') {
+          st.elapsed = 0;
+          st.direction = 1;
+          st.done = false;
+          st.active = activeMotion.startMode === 'auto';
+          if (resolved.kind === 'group') {
+            resolved.members.forEach((m) => this.ap(m));
+          } else {
+            this.ap(resolved.obj);
+          }
+        } else {
+          const headingForward = st.direction === 1 && (st.active || st.done);
+          st.direction = headingForward ? -1 : 1;
+          st.active = true;
+          st.done = false;
+        }
+        playGameChime('door');
+        break;
+      }
+      case 'show_hide': {
+        const resolved = this.resolveTriggerTarget(rule.targetObjId, source);
+        const op = rule.visibilityOp || 'hide';
+        if (resolved.kind === 'group') {
+          const currentlyHidden = this.playHiddenGroupIds.has(resolved.group.id);
+          const shouldHide =
+            op === 'hide' ? true : op === 'show' ? false : !currentlyHidden;
+          if (shouldHide) {
+            this.playHiddenGroupIds.add(resolved.group.id);
+            for (const m of resolved.members) {
+              this.playHiddenObjIds.add(m.id);
+              m.h.visible = false;
+              if (this.playGroundedCollider === m.h) {
+                this.playGroundedCollider = null;
+              }
+            }
+          } else {
+            this.playHiddenGroupIds.delete(resolved.group.id);
+            for (const m of resolved.members) {
+              this.playHiddenObjIds.delete(m.id);
+              m.h.visible = !(m.isTriggerZone || resolved.group.isTriggerZone);
+            }
+          }
+        } else {
+          const target = resolved.obj;
+          const currentlyHidden = this.playHiddenObjIds.has(target.id);
+          const shouldHide =
+            op === 'hide' ? true : op === 'show' ? false : !currentlyHidden;
+          if (shouldHide) {
+            this.playHiddenObjIds.add(target.id);
+            target.h.visible = false;
+            if (this.playGroundedCollider === target.h) {
+              this.playGroundedCollider = null;
+            }
+          } else {
+            this.playHiddenObjIds.delete(target.id);
+            target.h.visible = !(target.isTriggerZone || target.g?.isTriggerZone);
+          }
+        }
+        break;
+      }
+      case 'teleport': {
+        const targetGrp = rule.targetObjId
+          ? this.findGroupByKey(rule.targetObjId)
+          : null;
+        const target =
+          !targetGrp && rule.targetObjId
+            ? this.objs.find((x) => x.id === rule.targetObjId) || null
+            : null;
+        let destX = rule.teleportPos?.x ?? this.dim.x * 0.5;
+        let destZ = -(rule.teleportPos?.y ?? this.dim.y * 0.5);
+        let destY = Math.max(0, rule.teleportPos?.z ?? 0);
+        let targetLabel = '';
+        if (targetGrp) {
+          const ms = this.miembros(targetGrp);
+          if (ms.length) {
+            const box = new THREE.Box3();
+            ms.forEach((m) => {
+              m.h.updateMatrixWorld(true);
+              box.expandByObject(m.h);
+            });
+            if (!box.isEmpty()) {
+              destX = (box.min.x + box.max.x) * 0.5;
+              destZ = (box.min.z + box.max.z) * 0.5;
+              destY = targetGrp.isTriggerZone
+                ? Math.max(0, box.min.y)
+                : Math.max(0, box.max.y + 0.04);
+            }
+            this.playInsideTriggerObjIds.add(this.groupKey(targetGrp.id));
+            targetLabel = targetGrp.nombre;
+          }
+        } else if (target) {
+          target.h.updateMatrixWorld(true);
+          const box = new THREE.Box3().setFromObject(target.h);
+          destX = target.h.position.x;
+          destZ = target.h.position.z;
+          destY = target.isTriggerZone
+            ? Math.max(0, target.h.position.y)
+            : Math.max(0, !box.isEmpty() ? box.max.y + 0.04 : target.h.position.y);
+          this.playInsideTriggerObjIds.add(target.id);
+          targetLabel = target.nombre;
+        }
+        this.clearActiveVehicleMount(true);
+        this.playBody.pos.set(destX, destY, destZ);
+        clampPlayPosToWorldBounds(this.playBody.pos, this.getPlayWorldBounds());
+        this.playBody.vel.set(0, 0, 0);
+        this.playBody.grounded = false;
+        this.playBody.climbing = false;
+        this.playFallPeakY = destY;
+        this.playTeleportGraceTimer = 0.55;
+        playGameChime('teleport');
+        this.callbacks.onToast(
+          'info',
+          targetLabel ? `Teletransportado a ${targetLabel}.` : '¡Teletransportación!'
+        );
+        stateDirty = true;
+        break;
+      }
+      case 'damage': {
+        if (this.playDamageCooldown <= 0) {
+          const dmg = Math.max(1, rule.livesDelta ?? 1);
+          const res = this.applyPlayDamage(
+            dmg,
+            'hazard',
+            colliders,
+            surfaceZones,
+            sourceName
+          );
+          if (res === 'gameover') {
+            return { endedFrame: true, stateDirty: true };
+          }
+        }
+        break;
+      }
+      case 'heal': {
+        const healAmt = Math.max(1, rule.livesDelta ?? 1);
+        const prevLives = this.playModeState.lives;
+        const nextLives = Math.min(this.playModeState.maxLives, prevLives + healAmt);
+        if (nextLives !== prevLives) {
+          this.playModeState.lives = nextLives;
+          playGameChime('score');
+          this.callbacks.onToast(
+            'success',
+            `+${nextLives - prevLives} corazón (${nextLives}/${this.playModeState.maxLives})`
+          );
+          stateDirty = true;
+        }
+        break;
+      }
+      case 'unlock_use': {
+        const resolved = this.resolveTriggerTarget(rule.targetObjId, source);
+        const targetName =
+          resolved.kind === 'group' ? resolved.group.nombre : resolved.obj.nombre;
+        if (!this.playUnlockedUseKeys.has(resolved.key)) {
+          this.playUnlockedUseKeys.add(resolved.key);
+          playGameChime('score');
+          this.callbacks.onToast(
+            'success',
+            `🔓 ¡"${targetName}" habilitado para manejar / utilizar!`
+          );
+          stateDirty = true;
+        }
+        break;
+      }
+      case 'give_item': {
+        const itemKind: CollectibleKind =
+          rule.rewardItemKind === 'coin' ||
+          rule.rewardItemKind === 'gem' ||
+          rule.rewardItemKind === 'custom'
+            ? rule.rewardItemKind
+            : 'key';
+        const itemName =
+          (rule.rewardItemName || '').trim() ||
+          (itemKind === 'key'
+            ? 'Llave premio'
+            : itemKind === 'coin'
+            ? 'Moneda premio'
+            : itemKind === 'gem'
+            ? 'Gema premio'
+            : 'Premio especial');
+        const pts = Math.round(rule.rewardItemPoints ?? 0);
+        if (itemKind === 'key') {
+          this.playKeysCollected += 1;
+          this.playCollectedKeyNames.push(itemName);
+          this.playCollectedKeyEntries.push({
+            keyName: itemName,
+            objName: itemName,
+            objId: `reward:${rule.id}`,
+          });
+          this.playModeState.keysCollected = this.playKeysCollected;
+          this.playModeState.collectedKeys = [...this.playCollectedKeyNames];
+        } else if (itemKind === 'coin') {
+          this.playCoinsCollected += 1;
+          this.playModeState.coinsCollected = this.playCoinsCollected;
+        }
+        this.addItemToPlayInventory({
+          name: itemName,
+          kind: itemKind,
+          color:
+            itemKind === 'key'
+              ? '#f59e0b'
+              : itemKind === 'gem'
+              ? '#06b6d4'
+              : itemKind === 'coin'
+              ? '#eab308'
+              : '#a855f7',
+          pointsEach: pts,
+        });
+        this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+        if (pts !== 0) {
+          this.playScore += pts;
+          this.playModeState.score = this.playScore;
+          this.playModeState.hasScoreTriggers = true;
+        }
+        soundEngine.playSfx(
+          itemKind === 'key'
+            ? 'pickup_key'
+            : itemKind === 'gem'
+            ? 'pickup_gem'
+            : itemKind === 'coin'
+            ? 'pickup_coin'
+            : 'pickup_custom'
+        );
+        this.playParticles?.spawnPickupBurst(
+          itemKind,
+          this.playBody.pos.x,
+          this.playBody.pos.y + 0.9,
+          this.playBody.pos.z,
+          itemKind === 'key' ? '#f59e0b' : '#22d3ee'
+        );
+        const ptsTxt = pts !== 0 ? ` (${pts > 0 ? `+${pts}` : pts} pts)` : '';
+        const icon =
+          itemKind === 'key'
+            ? '🔑'
+            : itemKind === 'gem'
+            ? '💎'
+            : itemKind === 'coin'
+            ? '🪙'
+            : '🎁';
+        this.callbacks.onToast(
+          'success',
+          `${icon} ¡Recibiste "${itemName}"${ptsTxt}! (en tu mochila)`
+        );
+        this.playActiveMessage = {
+          text: `${icon} ¡Premio obtenido: "${itemName}"${ptsTxt}!`,
+          tone: 'success',
+          expiresAt: performance.now() + 3800,
+        };
+        this.playModeState.activeMessage = {
+          text: this.playActiveMessage.text,
+          tone: 'success',
+        };
+        stateDirty = true;
+        break;
+      }
+      case 'win': {
+        this.triggerPlayVictory();
+        return { endedFrame: true, stateDirty: true };
+      }
+      case 'restart_level': {
+        this.restartPlayMode(true);
+        return { endedFrame: true, stateDirty: true };
+      }
+      case 'complete_quest': {
+        const targetId = (rule.questId || '').trim();
+        const defs = this.playHud.quests || [];
+        const quest = targetId
+          ? defs.find((x) => x.id === targetId)
+          : defs.find((x) => !this.playCompletedQuestIds.has(x.id));
+        if (quest && !this.playCompletedQuestIds.has(quest.id)) {
+          this.grantQuestCompletion(quest);
+          stateDirty = true;
+          if (this.playModeState.victory) {
+            return { endedFrame: true, stateDirty: true };
+          }
+        }
+        break;
+      }
+      case 'play_cinematic': {
+        if (!this.keyframes.length) {
+          this.callbacks.onToast(
+            'warning',
+            'Este disparador quiere reproducir una cinemática, pero no hay keyframes de cámara guardados.'
+          );
+          break;
+        }
+        this.beginPlayIntro({
+          startId: rule.cinematicStartId,
+          endId: rule.cinematicEndId,
+          title: rule.cinematicTitle,
+          isMidGame: true,
+        });
+        this.emitPlayTelemetry(true, 0, 'none', false);
+        this.emitState();
+        return { endedFrame: true, stateDirty: true };
+      }
+    }
+    return { endedFrame: false, stateDirty };
+  }
+
+  private getPlayCurrencyBalance(
+    currency: CollectibleCurrency,
+    varName: string
+  ): number {
+    if (currency === 'coins') return this.playCoinsCollected;
+    if (currency === 'var') {
+      const resolvedVar = (varName || this.playHud.variables[0]?.name || '').trim();
+      return resolvedVar ? this.playVariables[resolvedVar] ?? 0 : 0;
+    }
+    return this.playScore;
+  }
+
+  private deductPlayCurrency(
+    currency: CollectibleCurrency,
+    amount: number,
+    varName: string
+  ): void {
+    const cost = Math.max(0, Math.round(amount));
+    if (cost <= 0) return;
+    if (currency === 'coins') {
+      this.playCoinsCollected = Math.max(0, this.playCoinsCollected - cost);
+      this.playModeState.coinsCollected = this.playCoinsCollected;
+      let remCoins = cost;
+      for (let ci = this.playInventory.length - 1; ci >= 0 && remCoins > 0; ci--) {
+        if (this.playInventory[ci].kind !== 'coin') continue;
+        const take = Math.min(remCoins, this.playInventory[ci].count);
+        this.playInventory[ci].count -= take;
+        remCoins -= take;
+        if (this.playInventory[ci].count <= 0) {
+          const removedId = this.playInventory[ci].id;
+          this.playInventory.splice(ci, 1);
+          if (this.playSelectedInventoryId === removedId) {
+            this.playSelectedInventoryId = this.playInventory[0]?.id ?? null;
+          }
+        }
+      }
+      this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+      this.playModeState.selectedInventoryId = this.playSelectedInventoryId;
+    } else if (currency === 'var') {
+      const resolvedVar = (varName || this.playHud.variables[0]?.name || '').trim();
+      if (resolvedVar) {
+        this.playVariables[resolvedVar] = (this.playVariables[resolvedVar] ?? 0) - cost;
+        this.playModeState.variables = this.buildPlayVariableViews();
+      }
+    } else {
+      this.playScore -= cost;
+      this.playModeState.score = this.playScore;
+    }
+  }
+
+  private getCollectiblePurchaseStatus(coll: ObjectCollectibleConfig): {
+    requiresPurchase: boolean;
+    price: number;
+    currency: CollectibleCurrency;
+    varName: string;
+    priceLabel: string;
+    have: number;
+    canAfford: boolean;
+  } {
+    const price = Math.max(0, Math.round(coll.price ?? 0));
+    const currency: CollectibleCurrency =
+      coll.priceCurrency === 'coins' || coll.priceCurrency === 'var'
+        ? coll.priceCurrency
+        : 'points';
+    const varName = (
+      coll.priceVarName ||
+      this.playHud.variables[0]?.name ||
+      ''
+    ).trim();
+    if (price <= 0) {
+      return {
+        requiresPurchase: false,
+        price: 0,
+        currency,
+        varName,
+        priceLabel: '',
+        have: 0,
+        canAfford: true,
+      };
+    }
+    const have = this.getPlayCurrencyBalance(currency, varName);
+    return {
+      requiresPurchase: true,
+      price,
+      currency,
+      varName,
+      priceLabel: formatCollectiblePrice(price, currency, varName),
+      have,
+      canAfford: have >= price,
+    };
+  }
+
+  private stepPlayCollectibles(
+    dt: number,
+    interactPressed = false
+  ): {
+    stateDirty: boolean;
+    newlyCollectedIds: Set<string>;
+    newlyPurchasedIds: Set<string>;
+    buyPrompt: string | null;
+    consumedInteract: boolean;
+  } {
+    this.playCollectibleTime += dt;
+    this.playCollectibleDropCooldowns.forEach((rem, id) => {
+      const next = rem - dt;
+      if (next <= 0) this.playCollectibleDropCooldowns.delete(id);
+      else this.playCollectibleDropCooldowns.set(id, next);
+    });
+    this.playCollectibleBuyWarnCooldowns.forEach((rem, id) => {
+      const next = rem - dt;
+      if (next <= 0) this.playCollectibleBuyWarnCooldowns.delete(id);
+      else this.playCollectibleBuyWarnCooldowns.set(id, next);
+    });
+    let stateDirty = false;
+    let buyPrompt: string | null = null;
+    let consumedInteract = false;
+    const newlyCollectedIds = new Set<string>();
+    const newlyPurchasedIds = new Set<string>();
+    const spinAxis = new THREE.Vector3(0, 1, 0);
+    const restEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    const restQuat = new THREE.Quaternion();
+    const spinQuat = new THREE.Quaternion();
+
+    for (const o of this.objs) {
+      if (o.g?.collectible) continue;
+      const coll = o.collectible;
+      if (!coll) continue;
+      const parentIsVehicle = !!o.g?.vehicle?.enabled;
+      const isVehicle = !!o.vehicle?.enabled || parentIsVehicle;
+
+      if (this.playHiddenObjIds.has(o.id)) {
+        const rem = this.playCollectibleRespawns.get(o.id);
+        if (rem !== undefined) {
+          const next = rem - dt;
+          if (next <= 0) {
+            this.playCollectibleRespawns.delete(o.id);
+            this.playHiddenObjIds.delete(o.id);
+            o.h.visible = !o.isTriggerZone;
+            this.ap(o);
+          } else {
+            this.playCollectibleRespawns.set(o.id, next);
+          }
+        }
+        continue;
+      }
+
+      if (
+        isVehicle &&
+        (this.playDeployedVehicleKeys.has(o.id) ||
+          (o.g && this.playDeployedVehicleKeys.has(this.groupKey(o.g.id))))
+      ) {
+        continue;
+      }
+
+      if (!isVehicle && (!o.motion || o.motion.mode === 'none')) {
+        const phase = (this.uidOf(o) || 1) * 0.75;
+        const spinAngle = this.playCollectibleTime * 2.5 + phase;
+        const bobY = Math.sin(this.playCollectibleTime * 3.1 + phase) * 0.055;
+        restEuler.set(
+          THREE.MathUtils.degToRad(o.inc || 0),
+          THREE.MathUtils.degToRad(o.gi || 0),
+          THREE.MathUtils.degToRad(o.roll || 0),
+          'YXZ'
+        );
+        restQuat.setFromEuler(restEuler);
+        spinQuat.setFromAxisAngle(spinAxis, spinAngle);
+        o.h.quaternion.copy(spinQuat).multiply(restQuat);
+        o.h.position.set(o.p.x, o.p.z + bobY, -o.p.y);
+        o.h.updateMatrixWorld(true);
+      }
+
+      if ((this.playCollectibleDropCooldowns.get(o.id) ?? 0) > 0) {
+        continue;
+      }
+
+      const overlapNow = detectPlayerObjectTriggerOverlap(
+        this.playBody.pos,
+        DEFAULT_PLAY_CONFIG.radius,
+        DEFAULT_PLAY_CONFIG.height,
+        o,
+        0.22
+      );
+      const purchase = this.getCollectiblePurchaseStatus(coll);
+      const buyByInteract = purchase.requiresPurchase && coll.buyOnInteract !== false;
+      const itemLabel =
+        coll.kind === 'key'
+          ? (coll.keyName || o.nombre || 'Llave').trim() || 'Llave'
+          : o.nombre;
+
+      let shouldCollect = false;
+      if (purchase.requiresPurchase) {
+        if (buyByInteract) {
+          const nearForBuy =
+            overlapNow ||
+            detectPlayerObjectTriggerOverlap(
+              this.playBody.pos,
+              DEFAULT_PLAY_CONFIG.radius,
+              DEFAULT_PLAY_CONFIG.height,
+              o,
+              isVehicle ? 1.33 : 0.95
+            ) ||
+            (isVehicle &&
+              this.isPlayerWithinVehicleReach(
+                parentIsVehicle && o.g ? this.miembros(o.g) : [o]
+              ));
+          if (nearForBuy) {
+            let boughtNow = false;
+            if (interactPressed && !consumedInteract) {
+              consumedInteract = true;
+              if (!purchase.canAfford) {
+                const haveTxt = formatCollectiblePrice(
+                  purchase.have,
+                  purchase.currency,
+                  purchase.varName
+                );
+                this.playActiveMessage = {
+                  text: `🔒 "${itemLabel}" cuesta ${purchase.priceLabel} (tenés ${haveTxt}).`,
+                  tone: 'warning',
+                  expiresAt: performance.now() + 2600,
+                };
+                playGameChime('hurt');
+                stateDirty = true;
+              } else {
+                shouldCollect = true;
+                boughtNow = true;
+              }
+            }
+            if (!boughtNow && !buyPrompt) {
+              buyPrompt = `Comprar ${itemLabel} (${purchase.priceLabel})`;
+            }
+          }
+        } else if (overlapNow) {
+          if (!purchase.canAfford) {
+            if ((this.playCollectibleBuyWarnCooldowns.get(o.id) ?? 0) <= 0) {
+              this.playCollectibleBuyWarnCooldowns.set(o.id, 1.35);
+              const haveTxt = formatCollectiblePrice(
+                purchase.have,
+                purchase.currency,
+                purchase.varName
+              );
+              this.playActiveMessage = {
+                text: `🔒 "${itemLabel}" cuesta ${purchase.priceLabel} (tenés ${haveTxt}).`,
+                tone: 'warning',
+                expiresAt: performance.now() + 2600,
+              };
+              playGameChime('hurt');
+              stateDirty = true;
+            }
+          } else {
+            shouldCollect = true;
+          }
+        }
+      } else if (overlapNow) {
+        shouldCollect = true;
+      }
+
+      if (shouldCollect) {
+        if (purchase.requiresPurchase) {
+          if (purchase.currency === 'coins') {
+            this.playCoinsCollected = Math.max(
+              0,
+              this.playCoinsCollected - purchase.price
+            );
+            this.playModeState.coinsCollected = this.playCoinsCollected;
+            let remCoins = purchase.price;
+            for (
+              let ci = this.playInventory.length - 1;
+              ci >= 0 && remCoins > 0;
+              ci--
+            ) {
+              if (this.playInventory[ci].kind !== 'coin') continue;
+              const take = Math.min(remCoins, this.playInventory[ci].count);
+              this.playInventory[ci].count -= take;
+              remCoins -= take;
+              if (this.playInventory[ci].count <= 0) {
+                const removedId = this.playInventory[ci].id;
+                this.playInventory.splice(ci, 1);
+                if (this.playSelectedInventoryId === removedId) {
+                  this.playSelectedInventoryId = this.playInventory[0]?.id ?? null;
+                }
+              }
+            }
+            this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+            this.playModeState.selectedInventoryId = this.playSelectedInventoryId;
+          } else if (purchase.currency === 'var') {
+            if (purchase.varName) {
+              this.playVariables[purchase.varName] =
+                (this.playVariables[purchase.varName] ?? 0) - purchase.price;
+            }
+          } else {
+            this.playScore -= purchase.price;
+            this.playModeState.score = this.playScore;
+          }
+          this.playPurchasedKeys.add(o.id);
+          newlyPurchasedIds.add(o.id);
+          if (parentIsVehicle && o.g) {
+            const gKey = this.groupKey(o.g.id);
+            this.playPurchasedKeys.add(gKey);
+            newlyPurchasedIds.add(gKey);
+          }
+        }
+
+        const shouldAddToInv =
+          coll.kind === 'key'
+            ? true
+            : typeof coll.addToInventory === 'boolean'
+            ? coll.addToInventory
+            : coll.kind !== 'coin';
+
+        newlyCollectedIds.add(o.id);
+
+        if (isVehicle && !shouldAddToInv) {
+          o.collectible = null;
+          if (!o.isTriggerZone) o.col = true;
+          this.playPurchasedKeys.add(o.id);
+          this.playDeployedVehicleKeys.add(o.id);
+          this.ap(o);
+          if (parentIsVehicle && o.g) {
+            const gKey = this.groupKey(o.g.id);
+            this.playPurchasedKeys.add(gKey);
+            this.playDeployedVehicleKeys.add(gKey);
+            this.upsertPlayVehicleForGroup(o.g);
+          } else if (o.vehicle?.enabled) {
+            this.upsertPlayVehicleForObject(o);
+          }
+        } else {
+          this.playHiddenObjIds.add(o.id);
+          this.playInsideTriggerObjIds.delete(o.id);
+          o.h.visible = false;
+          if ((coll.respawnSec ?? 0) > 0) {
+            this.playCollectibleRespawns.set(o.id, coll.respawnSec!);
+          }
+        }
+
+        if (coll.points !== 0) {
+          this.playScore += Math.round(coll.points);
+          this.playModeState.score = this.playScore;
+        }
+        if (coll.kind === 'coin') {
+          this.playCoinsCollected += 1;
+        } else if (coll.kind === 'key') {
+          this.playKeysCollected += 1;
+          const kName = (coll.keyName || o.nombre || 'Llave').trim() || 'Llave';
+          this.playCollectedKeyNames.push(kName);
+          this.playCollectedKeyEntries.push({
+            keyName: kName,
+            objName: o.nombre,
+            objId: o.id,
+          });
+        }
+        this.firePlayLogicEvent('event_collect_item', {
+          objId: o.id,
+          objName: o.nombre,
+          itemName: coll.kind === 'key' ? (coll.keyName || o.nombre || 'Llave') : o.nombre,
+          keyName: coll.kind === 'key' ? (coll.keyName || o.nombre || 'Llave') : undefined,
+        });
+        if (shouldAddToInv) {
+          const invName =
+            coll.kind === 'key'
+              ? (coll.keyName || o.nombre || 'Llave').trim() || 'Llave'
+              : (o.nombre || (coll.kind === 'gem' ? 'Gema' : 'Objeto')).trim();
+          const entry = this.addItemToPlayInventory({
+            name: invName,
+            kind: coll.kind,
+            color: o.co,
+            pointsEach: coll.points,
+          });
+          const srcList = this.playInventorySourceObjIds.get(entry.id) ?? [];
+          srcList.push(o.id);
+          this.playInventorySourceObjIds.set(entry.id, srcList);
+          if (!this.playInventoryTemplates.has(entry.id)) {
+            this.playInventoryTemplates.set(entry.id, {
+              tipo: o.tipo,
+              mesh: o.mesh ?? null,
+              d: { ...o.d },
+              co: o.co,
+              inc: o.inc,
+              gi: o.gi,
+              roll: o.roll ?? 0,
+              nombre: o.nombre,
+              collectible: cloneCollectibleConfig(coll)!,
+              vehicle: cloneVehicleConfig(o.vehicle),
+            });
+          }
+        }
+        const targetVar = (coll.varName || '').trim();
+        if (targetVar) {
+          const delta =
+            typeof coll.varDelta === 'number' && Number.isFinite(coll.varDelta)
+              ? coll.varDelta
+              : 1;
+          this.playVariables[targetVar] = (this.playVariables[targetVar] ?? 0) + delta;
+        }
+
+        soundEngine.playSfx(
+          coll.kind === 'coin'
+            ? 'pickup_coin'
+            : coll.kind === 'key'
+            ? 'pickup_key'
+            : coll.kind === 'gem'
+            ? 'pickup_gem'
+            : 'pickup_custom'
+        );
+        this.playParticles?.spawnPickupBurst(
+          coll.kind,
+          o.h.position.x,
+          o.h.position.y + 0.08,
+          o.h.position.z,
+          o.co
+        );
+        this.playPickupAnimTimer = 0.42;
+        if (purchase.requiresPurchase) {
+          this.callbacks.onToast(
+            'success',
+            `🛍️ Compraste "${itemLabel}" por ${purchase.priceLabel}${
+              shouldAddToInv
+                ? isVehicle
+                  ? ' (en inventario — sacalo con [Q] para manejar)'
+                  : ' (en inventario)'
+                : isVehicle
+                ? ' — ¡ya podés subir con [E]!'
+                : ''
+            }`
+          );
+        } else if (coll.kind === 'key') {
+          const kName = (coll.keyName || o.nombre || 'Llave').trim() || 'Llave';
+          this.callbacks.onToast('success', `🔑 ¡Recogiste "${kName}"! (en inventario)`);
+        } else if (coll.kind === 'coin') {
+          const ptsTxt = coll.points ? ` +${coll.points} pts` : '';
+          this.callbacks.onToast(
+            'success',
+            `🪙 Moneda (${this.playCoinsCollected}/${this.playCoinsTotal})${ptsTxt}`
+          );
+        } else {
+          const ptsTxt = coll.points ? ` +${coll.points} pts` : '';
+          this.callbacks.onToast(
+            'success',
+            `✨ ¡Recogiste ${o.nombre}!${ptsTxt}${shouldAddToInv ? ' (en inventario)' : ''}`
+          );
+        }
+        stateDirty = true;
+      }
+    }
+
+    for (const g of this.grupos) {
+      const coll = g.collectible;
+      if (!coll) continue;
+      const ms = this.miembros(g);
+      if (!ms.length) continue;
+      const gKey = this.groupKey(g.id);
+      const hasVehicleMember = ms.some((m) => !!m.vehicle?.enabled);
+      const isVehicle = !!g.vehicle?.enabled || hasVehicleMember;
+
+      if (this.playHiddenGroupIds.has(g.id)) {
+        const rem = this.playCollectibleRespawns.get(gKey);
+        if (rem !== undefined) {
+          const next = rem - dt;
+          if (next <= 0) {
+            this.playCollectibleRespawns.delete(gKey);
+            this.playHiddenGroupIds.delete(g.id);
+            for (const m of ms) {
+              this.playHiddenObjIds.delete(m.id);
+              m.h.visible = !(m.isTriggerZone || g.isTriggerZone);
+              this.ap(m);
+            }
+            const rest = buildGroupMotionRestPose(g, ms);
+            if (rest) this.playGroupRestPoses.set(g.id, rest);
+          } else {
+            this.playCollectibleRespawns.set(gKey, next);
+          }
+        }
+        continue;
+      }
+
+      if (
+        isVehicle &&
+        (this.playDeployedVehicleKeys.has(gKey) ||
+          ms.some((m) => m.vehicle?.enabled && this.playDeployedVehicleKeys.has(m.id)))
+      ) {
+        continue;
+      }
+
+      const rest = this.playGroupRestPoses.get(g.id);
+      if (!isVehicle && (!g.motion || g.motion.mode === 'none') && rest) {
+        const phase = g.id * 0.75;
+        const spinAngle = this.playCollectibleTime * 2.5 + phase;
+        const bobY = Math.sin(this.playCollectibleTime * 3.1 + phase) * 0.055;
+        applyGroupCollectibleSpin(rest, spinAngle, bobY);
+      }
+
+      if ((this.playCollectibleDropCooldowns.get(gKey) ?? 0) > 0) {
+        continue;
+      }
+
+      const overlapNow = detectPlayerGroupTriggerOverlap(
+        this.playBody.pos,
+        DEFAULT_PLAY_CONFIG.radius,
+        DEFAULT_PLAY_CONFIG.height,
+        ms,
+        0.22
+      );
+      const purchase = this.getCollectiblePurchaseStatus(coll);
+      const buyByInteract = purchase.requiresPurchase && coll.buyOnInteract !== false;
+      const itemLabel =
+        coll.kind === 'key'
+          ? (coll.keyName || g.nombre || 'Llave').trim() || 'Llave'
+          : g.nombre;
+
+      let shouldCollect = false;
+      if (purchase.requiresPurchase) {
+        if (buyByInteract) {
+          const nearForBuy =
+            overlapNow ||
+            detectPlayerGroupTriggerOverlap(
+              this.playBody.pos,
+              DEFAULT_PLAY_CONFIG.radius,
+              DEFAULT_PLAY_CONFIG.height,
+              ms,
+              isVehicle ? 1.33 : 0.95
+            ) ||
+            (isVehicle && this.isPlayerWithinVehicleReach(ms));
+          if (nearForBuy) {
+            let boughtNow = false;
+            if (interactPressed && !consumedInteract) {
+              consumedInteract = true;
+              if (!purchase.canAfford) {
+                const haveTxt = formatCollectiblePrice(
+                  purchase.have,
+                  purchase.currency,
+                  purchase.varName
+                );
+                this.playActiveMessage = {
+                  text: `🔒 "${itemLabel}" cuesta ${purchase.priceLabel} (tenés ${haveTxt}).`,
+                  tone: 'warning',
+                  expiresAt: performance.now() + 2600,
+                };
+                playGameChime('hurt');
+                stateDirty = true;
+              } else {
+                shouldCollect = true;
+                boughtNow = true;
+              }
+            }
+            if (!boughtNow && !buyPrompt) {
+              buyPrompt = `Comprar ${itemLabel} (${purchase.priceLabel})`;
+            }
+          }
+        } else if (overlapNow) {
+          if (!purchase.canAfford) {
+            if ((this.playCollectibleBuyWarnCooldowns.get(gKey) ?? 0) <= 0) {
+              this.playCollectibleBuyWarnCooldowns.set(gKey, 1.35);
+              const haveTxt = formatCollectiblePrice(
+                purchase.have,
+                purchase.currency,
+                purchase.varName
+              );
+              this.playActiveMessage = {
+                text: `🔒 "${itemLabel}" cuesta ${purchase.priceLabel} (tenés ${haveTxt}).`,
+                tone: 'warning',
+                expiresAt: performance.now() + 2600,
+              };
+              playGameChime('hurt');
+              stateDirty = true;
+            }
+          } else {
+            shouldCollect = true;
+          }
+        }
+      } else if (overlapNow) {
+        shouldCollect = true;
+      }
+
+      if (shouldCollect) {
+        if (purchase.requiresPurchase) {
+          if (purchase.currency === 'coins') {
+            this.playCoinsCollected = Math.max(
+              0,
+              this.playCoinsCollected - purchase.price
+            );
+            this.playModeState.coinsCollected = this.playCoinsCollected;
+            let remCoins = purchase.price;
+            for (
+              let ci = this.playInventory.length - 1;
+              ci >= 0 && remCoins > 0;
+              ci--
+            ) {
+              if (this.playInventory[ci].kind !== 'coin') continue;
+              const take = Math.min(remCoins, this.playInventory[ci].count);
+              this.playInventory[ci].count -= take;
+              remCoins -= take;
+              if (this.playInventory[ci].count <= 0) {
+                const removedId = this.playInventory[ci].id;
+                this.playInventory.splice(ci, 1);
+                if (this.playSelectedInventoryId === removedId) {
+                  this.playSelectedInventoryId = this.playInventory[0]?.id ?? null;
+                }
+              }
+            }
+            this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+            this.playModeState.selectedInventoryId = this.playSelectedInventoryId;
+          } else if (purchase.currency === 'var') {
+            if (purchase.varName) {
+              this.playVariables[purchase.varName] =
+                (this.playVariables[purchase.varName] ?? 0) - purchase.price;
+            }
+          } else {
+            this.playScore -= purchase.price;
+            this.playModeState.score = this.playScore;
+          }
+          this.playPurchasedKeys.add(gKey);
+          newlyPurchasedIds.add(gKey);
+          for (const m of ms) {
+            if (m.vehicle?.enabled) {
+              this.playPurchasedKeys.add(m.id);
+              newlyPurchasedIds.add(m.id);
+            }
+          }
+        }
+
+        const shouldAddToInv =
+          coll.kind === 'key'
+            ? true
+            : typeof coll.addToInventory === 'boolean'
+            ? coll.addToInventory
+            : coll.kind !== 'coin';
+
+        newlyCollectedIds.add(gKey);
+
+        if (isVehicle && !shouldAddToInv) {
+          g.collectible = null;
+          this.playPurchasedKeys.add(gKey);
+          this.playDeployedVehicleKeys.add(gKey);
+          ms.forEach((m) => {
+            m.collectible = null;
+            if (!m.isTriggerZone && !g.isTriggerZone) m.col = true;
+            this.ap(m);
+          });
+          if (g.vehicle?.enabled) {
+            this.upsertPlayVehicleForGroup(g);
+          }
+          for (const m of ms) {
+            if (!m.vehicle?.enabled) continue;
+            this.playPurchasedKeys.add(m.id);
+            this.playDeployedVehicleKeys.add(m.id);
+            if (!g.vehicle?.enabled) {
+              this.upsertPlayVehicleForObject(m);
+            }
+          }
+        } else {
+          this.playHiddenGroupIds.add(g.id);
+          this.playInsideTriggerObjIds.delete(gKey);
+          for (const m of ms) {
+            this.playHiddenObjIds.add(m.id);
+            this.playInsideTriggerObjIds.delete(m.id);
+            m.h.visible = false;
+          }
+          if ((coll.respawnSec ?? 0) > 0) {
+            this.playCollectibleRespawns.set(gKey, coll.respawnSec!);
+          }
+        }
+
+        if (coll.points !== 0) {
+          this.playScore += Math.round(coll.points);
+          this.playModeState.score = this.playScore;
+        }
+        if (coll.kind === 'coin') {
+          this.playCoinsCollected += 1;
+        } else if (coll.kind === 'key') {
+          this.playKeysCollected += 1;
+          const kName = (coll.keyName || g.nombre || 'Llave').trim() || 'Llave';
+          this.playCollectedKeyNames.push(kName);
+          this.playCollectedKeyEntries.push({
+            keyName: kName,
+            objName: g.nombre,
+            objId: gKey,
+          });
+        }
+        const firstColor = ms[0]?.co || '#a855f7';
+        if (shouldAddToInv) {
+          const invName =
+            coll.kind === 'key'
+              ? (coll.keyName || g.nombre || 'Llave').trim() || 'Llave'
+              : (g.nombre || (coll.kind === 'gem' ? 'Gema' : 'Grupo')).trim();
+          const entry = this.addItemToPlayInventory({
+            name: invName,
+            kind: coll.kind,
+            color: firstColor,
+            pointsEach: coll.points,
+          });
+          const srcList = this.playInventorySourceGroupIds.get(entry.id) ?? [];
+          srcList.push(g.id);
+          this.playInventorySourceGroupIds.set(entry.id, srcList);
+          if (!this.playInventoryGroupTemplates.has(entry.id)) {
+            const centerRef = rest
+              ? rest.center
+              : this.summarizeObjectSet(ms).center;
+            this.playInventoryGroupTemplates.set(entry.id, {
+              nombre: g.nombre,
+              collectible: cloneCollectibleConfig(coll)!,
+              vehicle: cloneVehicleConfig(g.vehicle),
+              members: ms.map((m) => ({
+                offset: {
+                  x: +(m.p.x - centerRef.x).toFixed(4),
+                  y: +(m.p.y - centerRef.y).toFixed(4),
+                  z: +(m.p.z - centerRef.z).toFixed(4),
+                },
+                tipo: m.tipo,
+                mesh: m.mesh ?? null,
+                d: { ...m.d },
+                base: { ...m.base },
+                co: m.co,
+                wf: m.wf,
+                opacity: m.opacity ?? 1,
+                shininess: m.shininess ?? 40,
+                specularColor: m.specularColor || '#ffffff',
+                surfaceEffect: m.surfaceEffect || 'none',
+                pbr: clonePbrConfig(m.pbr),
+                castShadow: !!m.castShadow,
+                inc: m.inc,
+                gi: m.gi,
+                roll: m.roll ?? 0,
+                pts: m.pts ? m.pts.map((pt) => [...pt] as [number, number]) : null,
+                f0: m.f0,
+                sg: m.sg,
+                exacto: m.exacto,
+                txt: m.txt ? { ...m.txt } : null,
+                tex: m.tex ? { ...m.tex } : null,
+                nombre: m.nombre,
+                vehicle: cloneVehicleConfig(m.vehicle),
+              })),
+            });
+          }
+        }
+        const targetVar = (coll.varName || '').trim();
+        if (targetVar) {
+          const delta =
+            typeof coll.varDelta === 'number' && Number.isFinite(coll.varDelta)
+              ? coll.varDelta
+              : 1;
+          this.playVariables[targetVar] = (this.playVariables[targetVar] ?? 0) + delta;
+        }
+
+        soundEngine.playSfx(
+          coll.kind === 'coin'
+            ? 'pickup_coin'
+            : coll.kind === 'key'
+            ? 'pickup_key'
+            : coll.kind === 'gem'
+            ? 'pickup_gem'
+            : 'pickup_custom'
+        );
+        const burstPos = rest
+          ? rest.g0
+          : new THREE.Vector3(ms[0].h.position.x, ms[0].h.position.y, ms[0].h.position.z);
+        this.playParticles?.spawnPickupBurst(
+          coll.kind,
+          burstPos.x,
+          burstPos.y + 0.18,
+          burstPos.z,
+          firstColor
+        );
+        this.playPickupAnimTimer = 0.42;
+        if (purchase.requiresPurchase) {
+          this.callbacks.onToast(
+            'success',
+            `🛍️ Compraste "${itemLabel}" por ${purchase.priceLabel}${
+              shouldAddToInv
+                ? isVehicle
+                  ? ' (en inventario — sacalo con [Q] para manejar)'
+                  : ' (en inventario)'
+                : isVehicle
+                ? ' — ¡ya podés subir con [E]!'
+                : ''
+            }`
+          );
+        } else if (coll.kind === 'key') {
+          const kName = (coll.keyName || g.nombre || 'Llave').trim() || 'Llave';
+          this.callbacks.onToast('success', `🔑 ¡Recogiste "${kName}"! (en inventario)`);
+        } else if (coll.kind === 'coin') {
+          const ptsTxt = coll.points ? ` +${coll.points} pts` : '';
+          this.callbacks.onToast(
+            'success',
+            `🪙 Moneda (${this.playCoinsCollected}/${this.playCoinsTotal})${ptsTxt}`
+          );
+        } else {
+          const ptsTxt = coll.points ? ` +${coll.points} pts` : '';
+          this.callbacks.onToast(
+            'success',
+            `✨ ¡Recogiste ${g.nombre}!${ptsTxt}${shouldAddToInv ? ' (en inventario)' : ''}`
+          );
+        }
+        stateDirty = true;
+      }
+    }
+
+    return {
+      stateDirty,
+      newlyCollectedIds,
+      newlyPurchasedIds,
+      buyPrompt,
+      consumedInteract,
+    };
+  }
+
+  private normalizeKeyToken(s: string): string {
+    return s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase();
+  }
+
+  private evaluateTriggerCondition(
+    rule: ObjectTriggerRule,
+    sourceKey?: string
+  ): { ok: boolean; failMessage?: string; consumeKeyIdx?: number } {
+    const cond = rule.conditionKind || 'none';
+    if (cond === 'none') return { ok: true };
+    if (cond === 'is_unlocked') {
+      const checkKey = sourceKey || '';
+      const isUnlocked =
+        !!checkKey &&
+        (this.playUnlockedUseKeys.has(checkKey) ||
+          this.playPurchasedKeys.has(checkKey));
+      if (!isUnlocked) {
+        return {
+          ok: false,
+          failMessage: '🔒 Compralo o habilitalo primero para poder utilizarlo.',
+        };
+      }
+      return { ok: true };
+    }
+    if (cond === 'has_key') {
+      const req = (rule.conditionKeyName || '').trim();
+      const reqNorm = this.normalizeKeyToken(req);
+      let idx = -1;
+      if (!reqNorm) {
+        idx = this.playCollectedKeyEntries.length > 0 ? 0 : -1;
+      } else {
+        idx = this.playCollectedKeyEntries.findIndex(
+          (entry) =>
+            this.normalizeKeyToken(entry.keyName) === reqNorm ||
+            this.normalizeKeyToken(entry.objName) === reqNorm
+        );
+        if (idx < 0 && reqNorm === 'llave' && this.playCollectedKeyEntries.length > 0) {
+          const sceneHasLiteralLlave =
+            this.objs.some(
+              (cand) =>
+                cand.collectible?.kind === 'key' &&
+                this.normalizeKeyToken(cand.collectible.keyName || '') === 'llave'
+            ) ||
+            this.grupos.some(
+              (cand) =>
+                cand.collectible?.kind === 'key' &&
+                this.normalizeKeyToken(cand.collectible.keyName || '') === 'llave'
+            );
+          if (!sceneHasLiteralLlave) {
+            idx = 0;
+          }
+        }
+      }
+      if (idx < 0) {
+        return {
+          ok: false,
+          failMessage: req
+            ? `🔒 Necesitás "${req}" para activar esto.`
+            : '🔒 Necesitás una llave para activar esto.',
+        };
+      }
+      return { ok: true, consumeKeyIdx: rule.consumeKey ? idx : undefined };
+    }
+    if (cond === 'min_score') {
+      const minPts = rule.conditionValue ?? 10;
+      if (this.playScore < minPts) {
+        return {
+          ok: false,
+          failMessage: `🔒 Necesitás al menos ${minPts} puntos.`,
+        };
+      }
+      return { ok: true };
+    }
+    if (cond === 'var_gte') {
+      const vName = (
+        rule.conditionVarName ||
+        this.playHud.variables[0]?.name ||
+        ''
+      ).trim();
+      const targetVal = rule.conditionValue ?? 1;
+      const curVal = vName ? this.playVariables[vName] ?? 0 : 0;
+      if (!vName || curVal < targetVal) {
+        return {
+          ok: false,
+          failMessage: vName
+            ? `🔒 Necesitás ${vName} ≥ ${targetVal}.`
+            : '🔒 Falta cumplir una condición.',
+        };
+      }
+      return { ok: true };
+    }
+    return { ok: true };
+  }
+
+  private evaluatePlayTriggers(
+    dt: number,
+    colliders: THREE.Object3D[],
+    surfaceZones: ReturnType<typeof collectPlaySurfaceZones>,
+    newlyCollectedIds?: ReadonlySet<string>,
+    newlyPurchasedIds?: ReadonlySet<string>,
+    interactAllowed = true,
+    fallbackInteractPrompt: string | null = null
+  ): { endedFrame: boolean; stateDirty: boolean; consumedInteract: boolean } {
+    this.playRuleCooldowns.forEach((rem, key) => {
+      const next = rem - dt;
+      if (next <= 0) this.playRuleCooldowns.delete(key);
+      else this.playRuleCooldowns.set(key, next);
+    });
+
+    const interactPressed = interactAllowed;
+
+    let nextPrompt: string | null = fallbackInteractPrompt;
+    let stateDirty = false;
+    let consumedInteract = false;
+
+    for (const o of this.objs) {
+      if (o.tipo === 'Punto' || o.tipo === 'Segmento') continue;
+      if (!o.triggers || !o.triggers.length) continue;
+      const purchasedThisFrame = !!newlyPurchasedIds?.has(o.id);
+      const collectedThisFrame = !!newlyCollectedIds?.has(o.id) || purchasedThisFrame;
+      if (this.playHiddenObjIds.has(o.id) && !collectedThisFrame) {
+        this.playInsideTriggerObjIds.delete(o.id);
+        continue;
+      }
+
+      const activeRules = o.triggers.filter(
+        (r) => r.enabled && !(r.once && this.playFiredOnceRuleIds.has(r.id))
+      );
+      if (!activeRules.length) {
+        this.playInsideTriggerObjIds.delete(o.id);
+        continue;
+      }
+
+      const insideNow = detectPlayerObjectTriggerOverlap(
+        this.playBody.pos,
+        DEFAULT_PLAY_CONFIG.radius,
+        DEFAULT_PLAY_CONFIG.height,
+        o,
+        o.isTriggerZone ? 0.16 : 0.14
+      );
+      const hasInteractRule = activeRules.some((r) => r.event === 'interact');
+      const nearForInteract = hasInteractRule
+        ? insideNow ||
+          detectPlayerObjectTriggerOverlap(
+            this.playBody.pos,
+            DEFAULT_PLAY_CONFIG.radius,
+            DEFAULT_PLAY_CONFIG.height,
+            o,
+            0.95
+          )
+        : false;
+
+      if (nearForInteract && !nextPrompt) {
+        nextPrompt = o.nombre;
+      }
+
+      const wasInside = this.playInsideTriggerObjIds.has(o.id);
+      if (insideNow && !collectedThisFrame) this.playInsideTriggerObjIds.add(o.id);
+      else this.playInsideTriggerObjIds.delete(o.id);
+
+      const hasObjZoneRule = activeRules.some(
+        (r) => r.event === 'object_enter' || r.event === 'object_exit'
+      );
+      let prevObjIds: Set<string> | null = null;
+      let curObjIds: Set<string> | null = null;
+      let enteringObjs: SceneObject[] = [];
+      let exitingObjs: SceneObject[] = [];
+      if (hasObjZoneRule) {
+        prevObjIds = this.playObjectInsideZoneMap.get(o.id) ?? new Set<string>();
+        curObjIds = new Set<string>();
+        for (const cand of this.objs) {
+          if (cand.id === o.id) continue;
+          if (cand.tipo === 'Punto' || cand.tipo === 'Segmento') continue;
+          if (cand.isTriggerZone || cand.g?.isTriggerZone) continue;
+          if (cand.npc?.enabled) continue;
+          if (this.playHiddenObjIds.has(cand.id)) continue;
+          if (!cand.h.visible) continue;
+          if (detectObjectInZoneOverlap(cand, o, 0.1)) {
+            curObjIds.add(cand.id);
+            if (this.playObjectZonesPrimed && !prevObjIds.has(cand.id)) {
+              enteringObjs.push(cand);
+            }
+          }
+        }
+        if (this.playObjectZonesPrimed) {
+          prevObjIds.forEach((id) => {
+            if (!curObjIds!.has(id)) {
+              const cand = this.objs.find((x) => x.id === id);
+              if (cand) exitingObjs.push(cand);
+            }
+          });
+        }
+        this.playObjectInsideZoneMap.set(o.id, curObjIds);
+      }
+
+      for (const rule of activeRules) {
+        if ((this.playRuleCooldowns.get(rule.id) ?? 0) > 0) continue;
+
+        let fire = false;
+        let matchedObj: SceneObject | null = null;
+        if (rule.event === 'enter') {
+          fire = insideNow && !wasInside && this.playTeleportGraceTimer <= 0;
+        } else if (rule.event === 'exit') {
+          fire = !insideNow && wasInside;
+        } else if (rule.event === 'stay') {
+          fire = insideNow;
+        } else if (rule.event === 'interact') {
+          fire = interactPressed && nearForInteract;
+          if (fire) consumedInteract = true;
+        } else if (rule.event === 'purchase') {
+          fire = purchasedThisFrame;
+        } else if (rule.event === 'object_enter') {
+          matchedObj =
+            enteringObjs.find((cand) => this.matchesRuleObjectFilter(rule, cand)) ||
+            null;
+          fire = !!matchedObj;
+        } else if (rule.event === 'object_exit') {
+          matchedObj =
+            exitingObjs.find((cand) => this.matchesRuleObjectFilter(rule, cand)) ||
+            null;
+          fire = !!matchedObj;
+        }
+
+        if (!fire) continue;
+
+        const cond = this.evaluateTriggerCondition(rule, o.id);
+        if (!cond.ok) {
+          this.playRuleCooldowns.set(rule.id, 0.9);
+          if (cond.failMessage) {
+            this.playActiveMessage = {
+              text: cond.failMessage,
+              tone: 'warning',
+              expiresAt: performance.now() + 2600,
+            };
+            playGameChime('hurt');
+            stateDirty = true;
+          }
+          continue;
+        }
+        if (cond.consumeKeyIdx !== undefined) {
+          const consumed = this.playCollectedKeyEntries[cond.consumeKeyIdx];
+          this.playCollectedKeyNames.splice(cond.consumeKeyIdx, 1);
+          this.playCollectedKeyEntries.splice(cond.consumeKeyIdx, 1);
+          if (consumed) {
+            this.consumeKeyFromPlayInventory(consumed.keyName, consumed.objName);
+            this.callbacks.onToast('info', `🔑 Usaste "${consumed.keyName}"`);
+          }
+          stateDirty = true;
+        }
+        if (rule.event === 'object_enter' && rule.consumeObject && matchedObj) {
+          this.consumePlacedZoneObject(matchedObj);
+          curObjIds?.delete(matchedObj.id);
+          stateDirty = true;
+        }
+
+        if (rule.once) {
+          this.playFiredOnceRuleIds.add(rule.id);
+        }
+        const cd =
+          typeof rule.cooldownSec === 'number' && Number.isFinite(rule.cooldownSec)
+            ? rule.cooldownSec
+            : rule.event === 'stay'
+            ? 0.6
+            : 0.15;
+        if (cd > 0) {
+          this.playRuleCooldowns.set(rule.id, cd);
+        }
+
+        const res = this.executeTriggerRule(
+          { kind: 'obj', obj: o },
+          rule,
+          colliders,
+          surfaceZones
+        );
+        if (res.stateDirty) stateDirty = true;
+        if (res.endedFrame) {
+          return { endedFrame: true, stateDirty: true, consumedInteract };
+        }
+      }
+    }
+
+    for (const g of this.grupos) {
+      if (!g.triggers || !g.triggers.length) continue;
+      const ms = this.miembros(g);
+      if (!ms.length) continue;
+      const gKey = this.groupKey(g.id);
+      const purchasedThisFrame = !!newlyPurchasedIds?.has(gKey);
+      const collectedThisFrame = !!newlyCollectedIds?.has(gKey) || purchasedThisFrame;
+      if (this.playHiddenGroupIds.has(g.id) && !collectedThisFrame) {
+        this.playInsideTriggerObjIds.delete(gKey);
+        continue;
+      }
+
+      const activeRules = g.triggers.filter(
+        (r) => r.enabled && !(r.once && this.playFiredOnceRuleIds.has(r.id))
+      );
+      if (!activeRules.length) {
+        this.playInsideTriggerObjIds.delete(gKey);
+        continue;
+      }
+
+      const insideNow = detectPlayerGroupTriggerOverlap(
+        this.playBody.pos,
+        DEFAULT_PLAY_CONFIG.radius,
+        DEFAULT_PLAY_CONFIG.height,
+        ms,
+        g.isTriggerZone ? 0.16 : 0.14
+      );
+      const hasInteractRule = activeRules.some((r) => r.event === 'interact');
+      const nearForInteract = hasInteractRule
+        ? insideNow ||
+          detectPlayerGroupTriggerOverlap(
+            this.playBody.pos,
+            DEFAULT_PLAY_CONFIG.radius,
+            DEFAULT_PLAY_CONFIG.height,
+            ms,
+            0.95
+          )
+        : false;
+
+      if (nearForInteract && !nextPrompt) {
+        nextPrompt = g.nombre;
+      }
+
+      const wasInside = this.playInsideTriggerObjIds.has(gKey);
+      if (insideNow && !collectedThisFrame) this.playInsideTriggerObjIds.add(gKey);
+      else this.playInsideTriggerObjIds.delete(gKey);
+
+      const hasObjZoneRule = activeRules.some(
+        (r) => r.event === 'object_enter' || r.event === 'object_exit'
+      );
+      let prevObjIds: Set<string> | null = null;
+      let curObjIds: Set<string> | null = null;
+      let enteringObjs: SceneObject[] = [];
+      let exitingObjs: SceneObject[] = [];
+      if (hasObjZoneRule) {
+        prevObjIds = this.playObjectInsideZoneMap.get(gKey) ?? new Set<string>();
+        curObjIds = new Set<string>();
+        for (const cand of this.objs) {
+          if (cand.g?.id === g.id) continue;
+          if (cand.tipo === 'Punto' || cand.tipo === 'Segmento') continue;
+          if (cand.isTriggerZone || cand.g?.isTriggerZone) continue;
+          if (cand.npc?.enabled) continue;
+          if (this.playHiddenObjIds.has(cand.id)) continue;
+          if (!cand.h.visible) continue;
+          if (detectObjectInGroupZoneOverlap(cand, ms, 0.1)) {
+            curObjIds.add(cand.id);
+            if (this.playObjectZonesPrimed && !prevObjIds.has(cand.id)) {
+              enteringObjs.push(cand);
+            }
+          }
+        }
+        if (this.playObjectZonesPrimed) {
+          prevObjIds.forEach((id) => {
+            if (!curObjIds!.has(id)) {
+              const cand = this.objs.find((x) => x.id === id);
+              if (cand) exitingObjs.push(cand);
+            }
+          });
+        }
+        this.playObjectInsideZoneMap.set(gKey, curObjIds);
+      }
+
+      for (const rule of activeRules) {
+        if ((this.playRuleCooldowns.get(rule.id) ?? 0) > 0) continue;
+
+        let fire = false;
+        let matchedObj: SceneObject | null = null;
+        if (rule.event === 'enter') {
+          fire = insideNow && !wasInside && this.playTeleportGraceTimer <= 0;
+        } else if (rule.event === 'exit') {
+          fire = !insideNow && wasInside;
+        } else if (rule.event === 'stay') {
+          fire = insideNow;
+        } else if (rule.event === 'interact') {
+          fire = interactPressed && nearForInteract;
+          if (fire) consumedInteract = true;
+        } else if (rule.event === 'purchase') {
+          fire = purchasedThisFrame;
+        } else if (rule.event === 'object_enter') {
+          matchedObj =
+            enteringObjs.find((cand) => this.matchesRuleObjectFilter(rule, cand)) ||
+            null;
+          fire = !!matchedObj;
+        } else if (rule.event === 'object_exit') {
+          matchedObj =
+            exitingObjs.find((cand) => this.matchesRuleObjectFilter(rule, cand)) ||
+            null;
+          fire = !!matchedObj;
+        }
+
+        if (!fire) continue;
+
+        const cond = this.evaluateTriggerCondition(rule, gKey);
+        if (!cond.ok) {
+          this.playRuleCooldowns.set(rule.id, 0.9);
+          if (cond.failMessage) {
+            this.playActiveMessage = {
+              text: cond.failMessage,
+              tone: 'warning',
+              expiresAt: performance.now() + 2600,
+            };
+            playGameChime('hurt');
+            stateDirty = true;
+          }
+          continue;
+        }
+        if (cond.consumeKeyIdx !== undefined) {
+          const consumed = this.playCollectedKeyEntries[cond.consumeKeyIdx];
+          this.playCollectedKeyNames.splice(cond.consumeKeyIdx, 1);
+          this.playCollectedKeyEntries.splice(cond.consumeKeyIdx, 1);
+          if (consumed) {
+            this.consumeKeyFromPlayInventory(consumed.keyName, consumed.objName);
+            this.callbacks.onToast('info', `🔑 Usaste "${consumed.keyName}"`);
+          }
+          stateDirty = true;
+        }
+        if (rule.event === 'object_enter' && rule.consumeObject && matchedObj) {
+          this.consumePlacedZoneObject(matchedObj);
+          curObjIds?.delete(matchedObj.id);
+          stateDirty = true;
+        }
+
+        if (rule.once) {
+          this.playFiredOnceRuleIds.add(rule.id);
+        }
+        const cd =
+          typeof rule.cooldownSec === 'number' && Number.isFinite(rule.cooldownSec)
+            ? rule.cooldownSec
+            : rule.event === 'stay'
+            ? 0.6
+            : 0.15;
+        if (cd > 0) {
+          this.playRuleCooldowns.set(rule.id, cd);
+        }
+
+        const res = this.executeTriggerRule(
+          { kind: 'group', group: g, members: ms },
+          rule,
+          colliders,
+          surfaceZones
+        );
+        if (res.stateDirty) stateDirty = true;
+        if (res.endedFrame) {
+          return { endedFrame: true, stateDirty: true, consumedInteract };
+        }
+      }
+    }
+
+    if (!this.playObjectZonesPrimed) {
+      this.playObjectZonesPrimed = true;
+    }
+
+    if (this.playInteractPrompt !== nextPrompt) {
+      this.playInteractPrompt = nextPrompt;
+      this.playModeState.interactPrompt = nextPrompt;
+      stateDirty = true;
+    }
+
+    return { endedFrame: false, stateDirty, consumedInteract };
+  }
+
+  private matchesRuleObjectFilter(
+    rule: ObjectTriggerRule,
+    cand: SceneObject
+  ): boolean {
+    const ref = (rule.requiredObjectRef || '').trim();
+    if (ref) {
+      if (ref.startsWith('group:')) {
+        const gid = Number(ref.slice(6));
+        return !!cand.g && cand.g.id === gid;
+      }
+      if (cand.id === ref) return true;
+      const refObj = this.objs.find((x) => x.id === ref);
+      if (refObj) {
+        const refTok = this.normalizeKeyToken(
+          refObj.collectible?.keyName || refObj.nombre
+        );
+        const candTok = this.normalizeKeyToken(
+          cand.collectible?.keyName || cand.nombre
+        );
+        if (refTok && candTok && refTok === candTok) return true;
+      }
+      return false;
+    }
+    const nameReq = this.normalizeKeyToken(rule.requiredObjectName || '');
+    if (nameReq) {
+      const cName = this.normalizeKeyToken(cand.nombre);
+      const kName = this.normalizeKeyToken(cand.collectible?.keyName || '');
+      const gName = this.normalizeKeyToken(cand.g?.nombre || '');
+      return cName === nameReq || kName === nameReq || gName === nameReq;
+    }
+    return true;
+  }
+
+  private consumePlacedZoneObject(cand: SceneObject): void {
+    const label = cand.collectible?.keyName || cand.g?.nombre || cand.nombre;
+    if (cand.g) {
+      const gid = cand.g.id;
+      const gKey = this.groupKey(gid);
+      this.playHiddenGroupIds.add(gid);
+      this.playCollectibleRespawns.delete(gKey);
+      for (const m of this.miembros(cand.g)) {
+        this.playHiddenObjIds.add(m.id);
+        this.playCollectibleRespawns.delete(m.id);
+        m.h.visible = false;
+        this.playDynamicBodies = this.playDynamicBodies.filter(
+          (db) => db.obj !== m
+        );
+        if (this.playGroundedCollider === m.h) {
+          this.playGroundedCollider = null;
+        }
+      }
+    } else {
+      this.playHiddenObjIds.add(cand.id);
+      this.playCollectibleRespawns.delete(cand.id);
+      cand.h.visible = false;
+      this.playDynamicBodies = this.playDynamicBodies.filter(
+        (db) => db.obj !== cand
+      );
+      if (this.playGroundedCollider === cand.h) {
+        this.playGroundedCollider = null;
+      }
+    }
+    this.playParticles?.spawnPickupBurst(
+      cand.collectible?.kind || 'custom',
+      cand.h.position.x,
+      cand.h.position.y + 0.25,
+      cand.h.position.z,
+      cand.co || '#22d3ee'
+    );
+    this.callbacks.onToast('info', `📦 "${label}" quedó colocado en la zona.`);
+  }
+
+  private stepPlayMode(dt: number): void {
+    if (this.playModeState.gameOver || this.playModeState.victory) return;
+    if (this.playIntro?.active) {
+      this.stepPlayIntro(dt);
+      return;
+    }
+
+    this.playDamageCooldown = Math.max(0, this.playDamageCooldown - dt);
+    this.playDamageFlashTimer = Math.max(0, this.playDamageFlashTimer - dt);
+    this.playTeleportGraceTimer = Math.max(0, this.playTeleportGraceTimer - dt);
+    this.playVehicleLockedWarnTimer = Math.max(
+      0,
+      this.playVehicleLockedWarnTimer - dt
+    );
+    this.playLandImpactTimer = Math.max(0, this.playLandImpactTimer - dt);
+    if (this.playLandImpactTimer <= 0) this.playLandImpactIntensity = 0;
+    this.playPickupAnimTimer = Math.max(0, this.playPickupAnimTimer - dt);
+
+    let timerDirty = false;
+    if (this.playHud.showTimer && this.playHud.timerMode !== 'off') {
+      this.playTimerSec += dt;
+      if (this.playHud.timerMode === 'countdown' && !this.playTimerExpired) {
+        const rem = Math.max(0, this.playHud.timerStartSec - this.playTimerSec);
+        if (rem <= 0) {
+          this.playTimerExpired = true;
+          if (this.playHud.timerOutAction === 'restart_level') {
+            this.callbacks.onToast('warning', '⏰ ¡Se acabó el tiempo! Reiniciando nivel…');
+            this.restartPlayMode(true);
+            return;
+          }
+          if (this.playHud.timerOutAction === 'gameover') {
+            this.playModeState.gameOver = true;
+            this.playModeState.timerRemainingSec = 0;
+            this.playModeState.elapsedTimeSec = this.playTimerSec;
+            this.K = {};
+            this.playJumpQueued = false;
+            this.playInteractQueued = false;
+            if (
+              typeof document !== 'undefined' &&
+              this.renderer &&
+              document.pointerLockElement === this.renderer.domElement
+            ) {
+              try {
+                document.exitPointerLock?.();
+              } catch {
+                // ignore
+              }
+            }
+            soundEngine.playSfx('gameover');
+            soundEngine.updateAmbience({
+              active: true,
+              paused: true,
+              skyPreset: this.environment.preset,
+              submerged: false,
+            });
+            this.callbacks.onToast('error', '⏰ ¡Se acabó el tiempo!');
+            this.emitPlayTelemetry(true, 0, 'none', false);
+            this.emitState();
+            return;
+          }
+          this.playActiveMessage = {
+            text: '⏰ ¡Se acabó el tiempo!',
+            tone: 'warning',
+            expiresAt: performance.now() + 4500,
+          };
+          playGameChime('hurt');
+          timerDirty = true;
+        }
+      }
+    }
+
+    let messageCleared = false;
+    if (this.playActiveMessage && performance.now() >= this.playActiveMessage.expiresAt) {
+      this.playActiveMessage = null;
+      this.playModeState.activeMessage = null;
+      messageCleared = true;
+    }
+
+    // Track platform transform before stepping motions so player rides smoothly
+    const prevSupportObj = this.playGroundedCollider
+      ? this.objs.find((x) => x.h === this.playGroundedCollider) || null
+      : null;
+    let prevSupportInv: THREE.Matrix4 | null = null;
+    const prevSupportGroupMotion = prevSupportObj?.g
+      ? this.playRuntimeMotions.get(this.groupKey(prevSupportObj.g.id)) ||
+        prevSupportObj.g.motion
+      : null;
+    const prevSupportMotion =
+      prevSupportGroupMotion && prevSupportGroupMotion.mode !== 'none'
+        ? prevSupportGroupMotion
+        : prevSupportObj
+        ? this.playRuntimeMotions.get(prevSupportObj.id) || prevSupportObj.motion
+        : null;
+    if (
+      this.playBody.grounded &&
+      prevSupportObj &&
+      prevSupportMotion &&
+      prevSupportMotion.mode !== 'none' &&
+      !this.playHiddenObjIds.has(prevSupportObj.id)
+    ) {
+      prevSupportObj.h.updateMatrixWorld(true);
+      prevSupportInv = prevSupportObj.h.matrixWorld.clone().invert();
+    }
+
+    if (this.playActiveDialogue) {
+      const dialogueColliders = collectPlayColliders(
+        this.objs,
+        this.playModeState.collideAllSolids,
+        this.playHiddenObjIds,
+        this.getActiveVehicleExcludedIds()
+      );
+      this.stepPlayDialogueIdle(dt, dialogueColliders);
+      return;
+    }
+
+    // Step object animations (moving platforms, hinged doors, pendulums, keyframes, trigger moves)
+    const tmpPos = new THREE.Vector3();
+    const tmpQuat = new THREE.Quaternion();
+    for (const o of this.objs) {
+      if (o.npc?.enabled) continue;
+      const grpMotion = o.g
+        ? this.playRuntimeMotions.get(this.groupKey(o.g.id)) || o.g.motion
+        : null;
+      if (grpMotion && grpMotion.mode !== 'none') continue;
+      const effMotion = this.playRuntimeMotions.get(o.id) || o.motion;
+      if (!effMotion || effMotion.mode === 'none') continue;
+      let st = this.playMotionStates.get(o.id);
+      if (!st) {
+        st = createInitialMotionRuntime(effMotion);
+        this.playMotionStates.set(o.id, st);
+      }
+      stepObjectMotionRuntime(effMotion, st, dt);
+      evaluateObjectMotionTransform(o, effMotion, st, tmpPos, tmpQuat);
+      o.h.position.copy(tmpPos);
+      o.h.quaternion.copy(tmpQuat);
+      o.h.updateMatrixWorld(true);
+    }
+
+    // Step group rigid-body animations
+    for (const g of this.grupos) {
+      const gKey = this.groupKey(g.id);
+      const effMotion = this.playRuntimeMotions.get(gKey) || g.motion;
+      if (!effMotion || effMotion.mode === 'none') continue;
+      const rest = this.playGroupRestPoses.get(g.id);
+      if (!rest) continue;
+      let st = this.playMotionStates.get(gKey);
+      if (!st) {
+        st = createInitialMotionRuntime(effMotion);
+        this.playMotionStates.set(gKey, st);
+      }
+      stepObjectMotionRuntime(effMotion, st, dt);
+      applyGroupMotionPose(rest, effMotion, st);
+    }
+
+    // Carry standing player with moving platform
+    if (prevSupportObj && prevSupportInv) {
+      const footLocal = this.playBody.pos.clone().applyMatrix4(prevSupportInv);
+      const footAfter = footLocal.applyMatrix4(prevSupportObj.h.matrixWorld);
+      const carryDelta = footAfter.sub(this.playBody.pos);
+      if (carryDelta.lengthSq() > 1e-10 && carryDelta.lengthSq() < 4.0) {
+        this.playBody.pos.add(carryDelta);
+        clampPlayPosToWorldBounds(this.playBody.pos, this.getPlayWorldBounds());
+      }
+    }
+
+    const mountedPartIds = this.getActiveVehicleExcludedIds();
+    const cullRadius = this.getMountedVehicle() ? 28 : 16;
+    const colliders = collectPlayColliders(
+      this.objs,
+      this.playModeState.collideAllSolids,
+      this.playHiddenObjIds,
+      mountedPartIds,
+      this.playBody.pos,
+      cullRadius
+    );
+    for (const pb of this.playRtsPlacedBuildings) {
+      colliders.push(pb.collider);
+    }
+    const climbables = collectPlayClimbables(this.objs, this.playHiddenObjIds);
+    const surfaceZones = collectPlaySurfaceZones(this.objs, this.playHiddenObjIds);
+    const forward = (this.K.w ? 1 : 0) - (this.K.s ? 1 : 0);
+    const right = (this.K.d ? 1 : 0) - (this.K.a ? 1 : 0);
+    const sprint = !!this.K.sh;
+    const jumpHeld = !!this.K.sp;
+    const jumpQueued = this.playJumpQueued;
+    this.playJumpQueued = false;
+
+    const interactPressed = this.playInteractQueued;
+    this.playInteractQueued = false;
+
+    const worldBounds = this.getPlayWorldBounds();
+    const prevGrounded = this.playBody.grounded;
+    const prevPosY = this.playBody.pos.y;
+    const prevVelY = this.playBody.vel.y;
+    const prevLiquid = this.playModeState.liquidState || 'none';
+    const prevVehiclePhase = this.playVehiclePhase;
+
+    let horizontalSpeed = 0;
+    let climbing = false;
+    let liquidState: 'none' | 'water' | 'lava' = 'none';
+    let submerged = false;
+    let landedHeavyFall = false;
+    let interactConsumedByVehicle = false;
+    let vehicleStateDirty = false;
+    let nearbyMountVehicle: PlayVehicleRuntime | null = null;
+
+    let activeVehicle = this.getMountedVehicle();
+    if (this.playVehiclePhase === 'mounting' && activeVehicle) {
+      const MOUNT_DUR = 0.52;
+      this.playVehicleMountElapsed += dt;
+      const p = clamp(this.playVehicleMountElapsed / MOUNT_DUR, 0, 1);
+      const seatWorld = this.getVehicleSeatWorldPos(activeVehicle);
+      this.playBody.pos.set(seatWorld.x, activeVehicle.pos.y, seatWorld.z);
+      this.playBody.vel.set(0, 0, 0);
+      this.playBody.grounded = activeVehicle.grounded;
+      this.playBody.climbing = false;
+      this.playGroundedCollider = null;
+      this.playFallPeakY = null;
+      if (!this.lookDrag) {
+        let dYaw = activeVehicle.yaw - this.yaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        this.yaw += dYaw * (1 - Math.exp(-8 * dt));
+      }
+      if (p >= 1) {
+        this.playVehiclePhase = 'riding';
+        this.playVehicleMountElapsed = 0;
+        vehicleStateDirty = true;
+      }
+    } else if (this.playVehiclePhase === 'dismounting' && activeVehicle) {
+      const DISMOUNT_DUR = 0.42;
+      this.playVehicleMountElapsed += dt;
+      const p = clamp(this.playVehicleMountElapsed / DISMOUNT_DUR, 0, 1);
+      this.playBody.pos.set(
+        THREE.MathUtils.lerp(activeVehicle.pos.x, this.playVehicleDismountPos.x, p),
+        THREE.MathUtils.lerp(activeVehicle.pos.y, this.playVehicleDismountPos.y, p),
+        THREE.MathUtils.lerp(activeVehicle.pos.z, this.playVehicleDismountPos.z, p)
+      );
+      this.playBody.vel.set(0, 0, 0);
+      this.playBody.grounded = true;
+      this.playBody.climbing = false;
+      this.playGroundedCollider = null;
+      this.playFallPeakY = null;
+      if (p >= 1) {
+        this.playBody.pos.copy(this.playVehicleDismountPos);
+        this.playAvatarFacingYaw = this.playVehicleDismountYaw;
+        this.clearActiveVehicleMount(true);
+        activeVehicle = null;
+        vehicleStateDirty = true;
+      }
+    } else if (this.playVehiclePhase === 'riding' && activeVehicle) {
+      if (interactPressed) {
+        this.startVehicleDismount(activeVehicle, colliders);
+        interactConsumedByVehicle = true;
+        vehicleStateDirty = true;
+      } else {
+        this.stepMountedVehicle(
+          activeVehicle,
+          dt,
+          forward,
+          right,
+          sprint,
+          jumpHeld,
+          colliders
+        );
+        const seatWorld = this.getVehicleSeatWorldPos(activeVehicle);
+        const fwdX = -Math.sin(activeVehicle.yaw);
+        const fwdZ = -Math.cos(activeVehicle.yaw);
+        this.playBody.pos.set(
+          seatWorld.x,
+          activeVehicle.pos.y,
+          seatWorld.z
+        );
+        this.playBody.vel.set(
+          fwdX * activeVehicle.signedSpeed,
+          activeVehicle.velY,
+          fwdZ * activeVehicle.signedSpeed
+        );
+        this.playBody.grounded = activeVehicle.grounded;
+        this.playBody.climbing = false;
+        this.playGroundedCollider = null;
+        this.playFallPeakY = null;
+        this.playAvatarFacingYaw = activeVehicle.yaw;
+        horizontalSpeed = Math.abs(activeVehicle.signedSpeed);
+        liquidState = this.detectVehicleLiquidState(
+          activeVehicle.pos,
+          surfaceZones
+        );
+        if (prevLiquid !== 'water' && liquidState === 'water') {
+          soundEngine.playSfx('land', { inWater: true, intensity: 0.75 });
+          this.playParticles?.spawnLandingBurst(
+            activeVehicle.pos.x,
+            activeVehicle.pos.y,
+            activeVehicle.pos.z,
+            0.85,
+            true
+          );
+        }
+      }
+    } else {
+      const stepRes = stepPlayPlayerPhysics(
+        this.playBody,
+        dt,
+        { forward, right, sprint, jumpQueued, jumpHeld },
+        this.yaw,
+        this.playModeState.gravityEnabled,
+        colliders,
+        worldBounds,
+        DEFAULT_PLAY_CONFIG,
+        climbables,
+        surfaceZones,
+        this.playDynamicBodies
+      );
+
+      horizontalSpeed = stepRes.horizontalSpeed;
+      climbing = stepRes.climbing;
+      liquidState = stepRes.liquidState;
+      submerged = stepRes.submerged;
+      this.playGroundedCollider = stepRes.supportCollider;
+
+      if (stepRes.jumped) {
+        soundEngine.playSfx('jump', { inWater: liquidState === 'water' });
+        this.playStepAccumulator = 0;
+      }
+
+      if (climbing || liquidState === 'water' || !this.playModeState.gravityEnabled) {
+        this.playFallPeakY = null;
+      } else if (!this.playBody.grounded) {
+        this.playFallPeakY =
+          this.playFallPeakY === null
+            ? Math.max(prevPosY, this.playBody.pos.y)
+            : Math.max(this.playFallPeakY, prevPosY, this.playBody.pos.y);
+      } else if (!prevGrounded && this.playBody.grounded) {
+        const fallPeak =
+          this.playFallPeakY !== null ? Math.max(this.playFallPeakY, prevPosY) : prevPosY;
+        const fallHeight = fallPeak - this.playBody.pos.y;
+        this.playFallPeakY = null;
+        if (fallHeight > 3.0 && this.playTeleportGraceTimer <= 0) {
+          landedHeavyFall = true;
+        }
+      } else {
+        this.playFallPeakY = null;
+      }
+
+      if (prevLiquid !== 'water' && liquidState === 'water') {
+        const splashIntensity = clamp(Math.max(0.32, Math.abs(prevVelY) / 9.5), 0.28, 1);
+        soundEngine.playSfx('land', {
+          inWater: true,
+          intensity: clamp(Math.max(0.45, Math.abs(prevVelY) / 10), 0.35, 1),
+        });
+        this.playCamShake.addImpact(splashIntensity, 'water');
+        this.playParticles?.spawnLandingBurst(
+          this.playBody.pos.x,
+          this.playBody.pos.y,
+          this.playBody.pos.z,
+          splashIntensity,
+          true
+        );
+        this.playStepAccumulator = 0;
+      } else if (!prevGrounded && this.playBody.grounded && (prevVelY < -2.4 || landedHeavyFall)) {
+        const baseImpact = clamp((Math.abs(prevVelY) - 2.2) / 9.0, 0.22, 1);
+        const fallImpact = landedHeavyFall ? Math.max(0.85, baseImpact) : baseImpact;
+        soundEngine.playSfx('land', {
+          inWater: false,
+          intensity: clamp((Math.abs(prevVelY) - 2.0) / 9.5, 0.28, 1),
+        });
+        this.playCamShake.addImpact(fallImpact, 'land');
+        this.playParticles?.spawnLandingBurst(
+          this.playBody.pos.x,
+          this.playBody.pos.y,
+          this.playBody.pos.z,
+          fallImpact,
+          false
+        );
+        this.playLandImpactTimer = 0.24;
+        this.playLandImpactIntensity = fallImpact;
+        this.playStepAccumulator = 0;
+      }
+
+      if (landedHeavyFall && !this.playModeState.gameOver) {
+        const dmgRes = this.applyPlayDamage(1, 'fall', colliders, surfaceZones);
+        if (dmgRes === 'gameover') {
+          this.syncPlayCameraAndAvatar(dt, 0, colliders);
+          return;
+        }
+      }
+
+      const verticalClimbSpeed = climbing ? Math.abs(this.playBody.vel.y) : 0;
+      const moveCadenceSpeed = climbing
+        ? Math.max(horizontalSpeed, verticalClimbSpeed)
+        : horizontalSpeed;
+      if (
+        moveCadenceSpeed > 0.35 &&
+        (this.playBody.grounded || climbing || liquidState === 'water')
+      ) {
+        const stepStride =
+          liquidState === 'water'
+            ? 1.55
+            : climbing
+            ? 1.15
+            : sprint
+            ? 1.55
+            : 1.35;
+        this.playStepAccumulator += moveCadenceSpeed * dt;
+        if (this.playStepAccumulator >= stepStride) {
+          this.playStepAccumulator %= stepStride;
+          soundEngine.playSfx('footstep', {
+            sprint,
+            surface: climbing ? 'climb' : liquidState === 'water' ? 'water' : 'solid',
+          });
+        }
+      } else {
+        this.playStepAccumulator = Math.min(this.playStepAccumulator, 0.45);
+      }
+
+      nearbyMountVehicle = this.findNearestMountableVehicle();
+    }
+
+    stepPlayDynamicBodies(
+      this.playDynamicBodies,
+      this.playBody,
+      dt,
+      this.playModeState.gravityEnabled,
+      colliders,
+      worldBounds,
+      DEFAULT_PLAY_CONFIG,
+      surfaceZones
+    );
+
+    // Collectibles spin/bob + pickup/purchase detection
+    const collectibleRes = this.stepPlayCollectibles(
+      dt,
+      interactPressed && !interactConsumedByVehicle
+    );
+    const collectibleDirty = collectibleRes.stateDirty;
+
+    if (
+      this.playVehiclePhase === 'none' &&
+      (collectibleRes.newlyPurchasedIds.size > 0 ||
+        collectibleRes.newlyCollectedIds.size > 0)
+    ) {
+      nearbyMountVehicle = this.findNearestMountableVehicle();
+    }
+
+    const npcStep = this.stepPlayNpcs(dt, colliders, surfaceZones);
+    if (npcStep.endedFrame) {
+      return;
+    }
+    const nearbyNpc =
+      this.playVehiclePhase === 'none' ? npcStep.nearestInteractable : null;
+
+    const mountLock = nearbyMountVehicle
+      ? this.getVehicleMountLockState(nearbyMountVehicle)
+      : null;
+
+    const vehicleFallbackPrompt =
+      this.playVehiclePhase === 'riding' && activeVehicle
+        ? `Bajar de ${activeVehicle.name}`
+        : this.playVehiclePhase === 'none' && nearbyMountVehicle
+        ? mountLock?.ok
+          ? `Subir a ${nearbyMountVehicle.name}`
+          : mountLock?.reason === 'purchase'
+          ? `🔒 Compralo primero (${mountLock.priceLabel})`
+          : '🔒 Compralo o habilitalo primero'
+        : null;
+
+    const nearbyHasShop = !!nearbyNpc?.config.triggers?.some(
+      (t) => t.enabled && t.kind === 'shop' && (t.shopItems?.length ?? 0) > 0
+    );
+    const npcFallbackPrompt = nearbyNpc
+      ? nearbyHasShop
+        ? `Comprar a ${nearbyNpc.obj.nombre}`
+        : `Hablar con ${nearbyNpc.obj.nombre}`
+      : null;
+
+    // Trigger zones & object signals evaluation
+    const trigRes = this.evaluatePlayTriggers(
+      dt,
+      colliders,
+      surfaceZones,
+      collectibleRes.newlyCollectedIds,
+      collectibleRes.newlyPurchasedIds,
+      interactPressed && !interactConsumedByVehicle && !collectibleRes.consumedInteract,
+      collectibleRes.buyPrompt || vehicleFallbackPrompt || npcFallbackPrompt
+    );
+    if (trigRes.endedFrame) {
+      return;
+    }
+
+    const logicZoneRes = this.stepPlayLogicZones(
+      dt,
+      interactPressed && !interactConsumedByVehicle && !collectibleRes.consumedInteract && !trigRes.consumedInteract
+    );
+    if (logicZoneRes.stateDirty) {
+      vehicleStateDirty = true;
+    }
+    if (logicZoneRes.endedFrame) {
+      return;
+    }
+
+    if (this.playVehiclePhase === 'riding' && activeVehicle) {
+      const ridePrompt = `Bajar de ${activeVehicle.name}`;
+      if (this.playInteractPrompt !== ridePrompt) {
+        this.playInteractPrompt = ridePrompt;
+        this.playModeState.interactPrompt = ridePrompt;
+        vehicleStateDirty = true;
+      }
+    } else if (
+      this.playVehiclePhase === 'none' &&
+      nearbyMountVehicle &&
+      interactPressed &&
+      !interactConsumedByVehicle &&
+      !collectibleRes.consumedInteract &&
+      !trigRes.consumedInteract
+    ) {
+      if (mountLock?.ok) {
+        this.startVehicleMount(nearbyMountVehicle);
+        this.playInteractPrompt = null;
+        this.playModeState.interactPrompt = null;
+        vehicleStateDirty = true;
+      } else if (this.playVehicleLockedWarnTimer <= 0) {
+        this.playVehicleLockedWarnTimer = 1.15;
+        playGameChime('hurt');
+        const msg =
+          mountLock?.reason === 'purchase'
+            ? `🔒 Compralo primero ("${nearbyMountVehicle.name}" cuesta ${mountLock.priceLabel}).`
+            : `🔒 "${nearbyMountVehicle.name}" está bloqueado: compralo o habilitalo primero.`;
+        this.playActiveMessage = {
+          text: msg,
+          tone: 'warning',
+          expiresAt: performance.now() + 2600,
+        };
+        this.callbacks.onToast('warning', msg);
+        vehicleStateDirty = true;
+      }
+    } else if (
+      this.playVehiclePhase === 'none' &&
+      !nearbyMountVehicle &&
+      nearbyNpc &&
+      interactPressed &&
+      !interactConsumedByVehicle &&
+      !collectibleRes.consumedInteract &&
+      !trigRes.consumedInteract
+    ) {
+      if (this.startNpcDialogue(nearbyNpc.obj)) {
+        this.playInteractPrompt = null;
+        this.playModeState.interactPrompt = null;
+        vehicleStateDirty = true;
+      }
+    } else if (
+      this.playVehiclePhase === 'none' &&
+      !nearbyMountVehicle &&
+      !nearbyNpc &&
+      this.playRtsAimBuilding &&
+      this.playRtsAimBuilding.trainable.length > 0 &&
+      interactPressed &&
+      !interactConsumedByVehicle &&
+      !collectibleRes.consumedInteract &&
+      !trigRes.consumedInteract
+    ) {
+      this.openPlayRtsTraining(this.playRtsAimBuilding.buildingIndex);
+    } else if (
+      this.playVehiclePhase === 'none' &&
+      !nearbyMountVehicle &&
+      !nearbyNpc &&
+      this.playRtsAimUnit &&
+      interactPressed &&
+      !interactConsumedByVehicle &&
+      !collectibleRes.consumedInteract &&
+      !trigRes.consumedInteract
+    ) {
+      this.openPlayRtsOrderMenu('single', this.playRtsAimUnit.unitId);
+    } else if (
+      this.playVehiclePhase === 'none' &&
+      !nearbyMountVehicle &&
+      !nearbyNpc &&
+      this.playRtsAimTarget &&
+      interactPressed &&
+      !interactConsumedByVehicle &&
+      !collectibleRes.consumedInteract &&
+      !trigRes.consumedInteract
+    ) {
+      this.tryGatherPlayRtsAimTarget();
+    }
+
+    if (prevVehiclePhase !== this.playVehiclePhase) {
+      vehicleStateDirty = true;
+    }
+
+    // Checkpoints activation
+    let checkpointChanged = false;
+    for (const cp of this.playCheckpoints) {
+      const dx = this.playBody.pos.x - cp.x;
+      const dz = this.playBody.pos.z - -cp.y;
+      const horizDist = Math.hypot(dx, dz);
+      const vertDiff = Math.abs(this.playBody.pos.y - cp.z);
+      if (horizDist <= 0.95 && vertDiff <= 1.85) {
+        const isNewVisit = !this.playVisitedCheckpointIds.has(cp.id);
+        if (isNewVisit || this.playActiveCheckpointId !== cp.id) {
+          this.playVisitedCheckpointIds.add(cp.id);
+          this.playActiveCheckpointId = cp.id;
+          this.playRespawnPos.set(cp.x, cp.z, -cp.y);
+          this.playRespawnYaw = typeof cp.yaw === 'number' ? cp.yaw : this.yaw;
+          this.playModeState.activeCheckpointId = cp.id;
+          this.playModeState.activeCheckpointName = cp.name;
+          this.playModeState.checkpointsReached = this.playVisitedCheckpointIds.size;
+          checkpointChanged = true;
+          this.refreshPlayCheckpointMarkers();
+          if (isNewVisit) {
+            soundEngine.playSfx('checkpoint');
+            this.playParticles?.spawnMilestoneBurst(cp.x, cp.z + 0.9, -cp.y, false);
+            this.callbacks.onToast(
+              'success',
+              `¡Progreso guardado en "${cp.name}"!`
+            );
+          }
+        }
+        break;
+      }
+    }
+
+    // Lava damage + checkpoint respawn
+    if (liquidState === 'lava') {
+      this.playLavaTimer += dt;
+      if (!this.playLavaWarned) {
+        this.playLavaWarned = true;
+        this.callbacks.onToast('warning', '¡Cuidado! Tocaste lava.');
+      }
+      if (this.playLavaTimer >= 0.45 && this.playDamageCooldown <= 0) {
+        const dmgRes = this.applyPlayDamage(1, 'lava', colliders, surfaceZones);
+        horizontalSpeed = 0;
+        climbing = false;
+        liquidState = 'none';
+        submerged = false;
+        if (dmgRes === 'gameover') {
+          this.syncPlayCameraAndAvatar(dt, 0, colliders);
+          return;
+        }
+      }
+    } else {
+      this.playLavaTimer = 0;
+      this.playLavaWarned = false;
+    }
+
+    // Hazard objects contact damage
+    if (this.playDamageCooldown <= 0 && !this.playModeState.gameOver) {
+      const hazardHit = detectPlayHazardContact(
+        this.playBody.pos,
+        DEFAULT_PLAY_CONFIG.radius,
+        DEFAULT_PLAY_CONFIG.height,
+        this.objs,
+        this.playHiddenObjIds
+      );
+      if (hazardHit.hit) {
+        this.playBody.vel.x = hazardHit.pushDirX * 4.5;
+        this.playBody.vel.z = hazardHit.pushDirZ * 4.5;
+        if (this.playBody.grounded) {
+          this.playBody.vel.y = 3.2;
+          this.playBody.grounded = false;
+        }
+        const dmgRes = this.applyPlayDamage(
+          1,
+          'hazard',
+          colliders,
+          surfaceZones,
+          hazardHit.objName
+        );
+        if (dmgRes === 'gameover') {
+          this.syncPlayCameraAndAvatar(dt, 0, colliders);
+          return;
+        }
+      }
+    }
+
+    if (this.playGoalWarnCooldown > 0) {
+      this.playGoalWarnCooldown = Math.max(0, this.playGoalWarnCooldown - dt);
+    }
+
+    // Level Goal detection (advance to next level or trigger Victory)
+    if (this.playGoal && !this.playModeState.gameOver && !this.playModeState.victory) {
+      const gx = this.playBody.pos.x - this.playGoal.x;
+      const gz = this.playBody.pos.z - -this.playGoal.y;
+      const goalHorizDist = Math.hypot(gx, gz);
+      const goalVertDiff = Math.abs(this.playBody.pos.y - this.playGoal.z);
+      if (goalHorizDist <= 0.95 && goalVertDiff <= 1.85) {
+        if (this.playHud.requireQuestsForGoal) {
+          const currentQuests = this.buildPlayQuestViews(false);
+          const pending = currentQuests.filter((q) => !q.completed);
+          if (pending.length > 0) {
+            if (this.playGoalWarnCooldown <= 0) {
+              this.playGoalWarnCooldown = 2.4;
+              const msg = `🔒 Completá ${
+                pending.length === 1
+                  ? 'la misión pendiente'
+                  : `las ${pending.length} misiones pendientes`
+              } para abrir la meta.`;
+              this.playActiveMessage = {
+                text: msg,
+                tone: 'warning',
+                expiresAt: performance.now() + 2600,
+              };
+              this.playModeState.activeMessage = { text: msg, tone: 'warning' };
+              this.callbacks.onToast('warning', msg);
+              soundEngine.playSfx('hurt');
+            }
+          } else {
+            this.triggerPlayVictory();
+            return;
+          }
+        } else {
+          this.triggerPlayVictory();
+          return;
+        }
+      }
+    }
+
+    const liquidChanged =
+      (this.playModeState.liquidState || 'none') !== liquidState ||
+      !!this.playModeState.submerged !== submerged;
+    if (liquidChanged) {
+      soundEngine.updateAmbience({
+        active: true,
+        paused: this.playModeState.paused,
+        skyPreset: this.environment.preset,
+        submerged,
+      });
+    }
+
+    this.stepPlayRtsRuntime(dt, colliders);
+
+    const stateChanged =
+      this.playModeState.grounded !== this.playBody.grounded ||
+      !!this.playModeState.climbing !== climbing ||
+      liquidChanged ||
+      checkpointChanged ||
+      messageCleared ||
+      timerDirty ||
+      collectibleDirty ||
+      vehicleStateDirty ||
+      this.playRtsStateDirty ||
+      trigRes.stateDirty;
+    this.playRtsStateDirty = false;
+
+    if (stateChanged) {
+      this.playModeState.grounded = this.playBody.grounded;
+      this.playModeState.climbing = climbing;
+      this.playModeState.liquidState = liquidState;
+      this.playModeState.submerged = submerged;
+      this.playModeState.score = this.playScore;
+      this.playModeState.elapsedTimeSec = this.playTimerSec;
+      this.playModeState.timerMode = this.playHud.timerMode;
+      this.playModeState.timerRemainingSec =
+        this.playHud.timerMode === 'countdown'
+          ? Math.max(0, this.playHud.timerStartSec - this.playTimerSec)
+          : this.playHud.timerStartSec;
+      this.playModeState.coinsCollected = this.playCoinsCollected;
+      this.playModeState.coinsTotal = this.playCoinsTotal;
+      this.playModeState.keysCollected = this.playKeysCollected;
+      this.playModeState.keysTotal = this.playKeysTotal;
+      this.playModeState.collectedKeys = [...this.playCollectedKeyNames];
+      this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+      this.playModeState.selectedInventoryId = this.playSelectedInventoryId;
+      this.playModeState.variables = this.buildPlayVariableViews();
+      this.playModeState.activeMessage = this.playActiveMessage
+        ? { text: this.playActiveMessage.text, tone: this.playActiveMessage.tone }
+        : null;
+      this.playModeState.interactPrompt = this.playInteractPrompt;
+      this.playModeState.vehicleState = this.buildVehicleStateView();
+      this.playModeState.rts = this.buildPlayRtsStateView();
+      this.emitState();
+    }
+
+    this.syncPlayCameraAndAvatar(dt, horizontalSpeed, colliders);
+    this.emitPlayTelemetry(stateChanged, horizontalSpeed, liquidState, submerged);
+  }
+
+  private syncPlayCameraAndAvatar(
+    dt: number,
+    horizontalSpeed: number,
+    colliders: THREE.Object3D[]
+  ): void {
+    const cfg = DEFAULT_PLAY_CONFIG;
+
+    const shake = this.playCamShake.step(dt);
+    const activeVehicle = this.getMountedVehicle();
+    const vehiclePhase = activeVehicle ? this.playVehiclePhase : 'none';
+    const seatWorld = activeVehicle
+      ? this.getVehicleSeatWorldPos(activeVehicle)
+      : null;
+
+    if (this.playAvatar) {
+      this.playAvatar.root.visible = this.playModeState.perspective === 'third';
+
+      if (vehiclePhase === 'mounting' && activeVehicle && seatWorld) {
+        const p = clamp(this.playVehicleMountElapsed / 0.52, 0, 1);
+        const arc = Math.sin(Math.PI * p) * 0.34;
+        const targetRootY = Math.max(0, seatWorld.y - 0.62);
+        this.playAvatar.root.position.set(
+          THREE.MathUtils.lerp(this.playVehicleMountStartPos.x, seatWorld.x, p),
+          THREE.MathUtils.lerp(this.playVehicleMountStartPos.y, targetRootY, p) + arc,
+          THREE.MathUtils.lerp(this.playVehicleMountStartPos.z, seatWorld.z, p)
+        );
+        let dYaw = activeVehicle.yaw - this.playVehicleMountStartYaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        this.playAvatarFacingYaw = this.playVehicleMountStartYaw + dYaw * p;
+        this.playAvatar.root.rotation.order = 'YXZ';
+        this.playAvatar.root.rotation.set(0, this.playAvatarFacingYaw, 0, 'YXZ');
+      } else if (vehiclePhase === 'riding' && activeVehicle && seatWorld) {
+        this.playAvatar.root.position.set(
+          seatWorld.x,
+          Math.max(0, seatWorld.y - 0.62),
+          seatWorld.z
+        );
+        this.playAvatarFacingYaw = activeVehicle.yaw;
+        this.playAvatar.root.rotation.order = 'YXZ';
+        this.playAvatar.root.rotation.set(
+          activeVehicle.pitchTilt * 0.65,
+          activeVehicle.yaw,
+          activeVehicle.bankRoll * 0.85,
+          'YXZ'
+        );
+      } else if (vehiclePhase === 'dismounting' && activeVehicle && seatWorld) {
+        const p = clamp(this.playVehicleMountElapsed / 0.42, 0, 1);
+        const arc = Math.sin(Math.PI * p) * 0.3;
+        const startRootY = Math.max(0, seatWorld.y - 0.62);
+        this.playAvatar.root.position.set(
+          THREE.MathUtils.lerp(seatWorld.x, this.playVehicleDismountPos.x, p),
+          THREE.MathUtils.lerp(startRootY, this.playVehicleDismountPos.y, p) + arc,
+          THREE.MathUtils.lerp(seatWorld.z, this.playVehicleDismountPos.z, p)
+        );
+        this.playAvatar.root.rotation.order = 'YXZ';
+        this.playAvatar.root.rotation.set(0, this.playAvatarFacingYaw, 0, 'YXZ');
+      } else {
+        this.playAvatar.root.position.copy(this.playBody.pos);
+
+        if (horizontalSpeed > 0.25) {
+          const moveAngle = Math.atan2(-this.playBody.vel.x, -this.playBody.vel.z);
+          let diff = moveAngle - this.playAvatarFacingYaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          this.playAvatarFacingYaw += diff * (dt > 0 ? 1 - Math.exp(-12 * dt) : 1);
+        } else if (this.playModeState.perspective === 'first') {
+          this.playAvatarFacingYaw = this.yaw;
+        }
+        this.playAvatar.root.rotation.order = 'YXZ';
+        this.playAvatar.root.rotation.set(0, this.playAvatarFacingYaw, 0, 'YXZ');
+      }
+
+      const landPulse =
+        this.playLandImpactTimer > 0
+          ? (this.playLandImpactTimer / 0.24) * this.playLandImpactIntensity
+          : 0;
+      const pickupPulse =
+        this.playPickupAnimTimer > 0 ? this.playPickupAnimTimer / 0.42 : 0;
+      const mountProgress =
+        vehiclePhase === 'mounting'
+          ? clamp(this.playVehicleMountElapsed / 0.52, 0, 1)
+          : vehiclePhase === 'dismounting'
+          ? clamp(this.playVehicleMountElapsed / 0.42, 0, 1)
+          : vehiclePhase === 'riding'
+          ? 1
+          : 0;
+      animatePlayAvatarRig(this.playAvatar, Math.max(0.001, dt), {
+        speed: horizontalSpeed,
+        grounded: this.playBody.grounded,
+        climbing: !!this.playBody.climbing,
+        velY: this.playBody.vel.y,
+        sprinting: !!this.K.sh && horizontalSpeed > 3.6,
+        liquidState: this.playModeState.liquidState || 'none',
+        submerged: !!this.playModeState.submerged,
+        landImpact: landPulse,
+        pickupPulse,
+        vehiclePhase,
+        vehicleKind: activeVehicle?.config.kind,
+        vehicleMountProgress: mountProgress,
+        vehicleSteer: activeVehicle?.steerAngle ?? 0,
+        vehicleSpeed: activeVehicle?.signedSpeed ?? 0,
+      });
+    }
+
+    if (this.playModeState.perspective === 'first') {
+      const eyeX =
+        vehiclePhase === 'riding' && seatWorld ? seatWorld.x : this.playBody.pos.x;
+      const eyeY =
+        vehiclePhase === 'riding' && seatWorld
+          ? seatWorld.y + 0.72
+          : this.playBody.pos.y + cfg.eyeHeight;
+      const eyeZ =
+        vehiclePhase === 'riding' && seatWorld ? seatWorld.z : this.playBody.pos.z;
+      this.camera.position.set(
+        eyeX + shake.offsetX,
+        eyeY + shake.offsetY,
+        eyeZ + shake.offsetZ
+      );
+      this.camera.rotation.set(
+        this.pitch + shake.pitchOffset,
+        this.yaw,
+        shake.rollOffset,
+        'YXZ'
+      );
+    } else {
+      const pivot =
+        activeVehicle && seatWorld && vehiclePhase !== 'none'
+          ? new THREE.Vector3(
+              activeVehicle.pos.x,
+              Math.max(activeVehicle.pos.y + 1.25, seatWorld.y + 0.65),
+              activeVehicle.pos.z
+            )
+          : new THREE.Vector3(
+              this.playBody.pos.x,
+              this.playBody.pos.y + 1.32,
+              this.playBody.pos.z
+            );
+      const camDist =
+        activeVehicle && vehiclePhase !== 'none'
+          ? activeVehicle.config.kind === 'camion'
+            ? 5.2
+            : activeVehicle.config.kind === 'auto' ||
+              activeVehicle.config.kind === 'tractor'
+            ? 4.4
+            : 3.55
+          : 3.1;
+      const camPos = resolveThirdPersonCameraPosition(
+        pivot,
+        this.yaw,
+        this.pitch,
+        camDist,
+        colliders
+      );
+      this.camera.position.set(
+        camPos.x + shake.offsetX * 0.85,
+        camPos.y + shake.offsetY,
+        camPos.z + shake.offsetZ * 0.85
+      );
+      this.camera.lookAt(
+        pivot.x + shake.offsetX * 0.35,
+        pivot.y + 0.08 + shake.offsetY * 0.45,
+        pivot.z + shake.offsetZ * 0.35
+      );
+      if (Math.abs(shake.rollOffset) > 1e-5) {
+        this.camera.rotateZ(shake.rollOffset);
+      }
+    }
+    this.syncPlayRtsToolRig(dt, horizontalSpeed);
+  }
+
+  private emitPlayTelemetry(
+    force: boolean,
+    horizontalSpeed: number,
+    liquidState = this.playModeState.liquidState || 'none',
+    submerged = !!this.playModeState.submerged
+  ): void {
+    if (!this.callbacks.onPlayTelemetryChange) return;
+    const now = performance.now();
+    if (!force && now - this.playTelemetryLastEmitMs < 100) return;
+    this.playTelemetryLastEmitMs = now;
+    this.callbacks.onPlayTelemetryChange({
+      pos: {
+        x: +this.playBody.pos.x.toFixed(2),
+        y: +(-this.playBody.pos.z).toFixed(2),
+        z: +this.playBody.pos.y.toFixed(2),
+      },
+      speed: +horizontalSpeed.toFixed(2),
+      grounded: this.playBody.grounded,
+      climbing: !!this.playBody.climbing,
+      liquidState,
+      submerged,
+      lives: this.playModeState.lives,
+      maxLives: this.playModeState.maxLives,
+      score: this.playScore,
+      elapsedTimeSec: this.playTimerSec,
+      timerMode: this.playHud.timerMode,
+      timerRemainingSec:
+        this.playHud.timerMode === 'countdown'
+          ? Math.max(0, this.playHud.timerStartSec - this.playTimerSec)
+          : this.playHud.timerStartSec,
+      coinsCollected: this.playCoinsCollected,
+      coinsTotal: this.playCoinsTotal,
+      keysCollected: this.playKeysCollected,
+      keysTotal: this.playKeysTotal,
+      collectedKeys: [...this.playCollectedKeyNames],
+      inventory: this.cloneInventoryList(this.playInventory),
+      selectedInventoryId: this.playSelectedInventoryId,
+      variables: this.buildPlayVariableViews(),
+      quests: this.buildPlayQuestViews(true),
+      activeMessage: this.playActiveMessage
+        ? { text: this.playActiveMessage.text, tone: this.playActiveMessage.tone }
+        : null,
+      interactPrompt: this.playInteractPrompt,
+      activeDialogue: this.buildActiveDialogueView(),
+      vehicleState: this.buildVehicleStateView(),
+      activeCheckpointName: this.playModeState.activeCheckpointName,
+      damageFlash: this.playDamageFlashTimer > 0,
+      currentLevelIndex: this.playModeState.currentLevelIndex,
+      totalLevels: this.playModeState.totalLevels,
+      currentLevelName: this.playModeState.currentLevelName,
+      hasGoalInLevel: this.playModeState.hasGoalInLevel,
+      ...this.computeGoalCompass(),
+      rts: this.buildPlayRtsStateView(),
+      intro: this.buildPlayIntroView(),
+    });
+  }
+
+  private computeGoalCompass(): {
+    goalDistance: number | null;
+    goalBearingDeg: number | null;
+  } {
+    if (!this.playGoal || !this.playModeState.active) {
+      return { goalDistance: null, goalBearingDeg: null };
+    }
+    const dx = this.playGoal.x - this.playBody.pos.x;
+    const dz = -this.playGoal.y - this.playBody.pos.z;
+    const dist = Math.hypot(dx, dz);
+    const camDir = new THREE.Vector3();
+    this.camera.getWorldDirection(camDir);
+    const fx = camDir.x;
+    const fz = camDir.z;
+    const flen = Math.hypot(fx, fz);
+    if (flen < 1e-4) {
+      return { goalDistance: Math.round(dist * 10) / 10, goalBearingDeg: 0 };
+    }
+    const nfx = fx / flen;
+    const nfz = fz / flen;
+    const rx = -nfz;
+    const rz = nfx;
+    const fwdDot = dx * nfx + dz * nfz;
+    const rightDot = dx * rx + dz * rz;
+    const bearingDeg = Math.round((Math.atan2(rightDot, fwdDot) * 180) / Math.PI);
+    return {
+      goalDistance: Math.round(dist * 10) / 10,
+      goalBearingDeg: bearingDeg,
+    };
   }
 
   // ==================== Camera & Views ====================
@@ -3556,6 +11943,343 @@ export class SceneEngine {
     this.emitState();
   }
 
+  public setKeyframeSubtitle(id: string, subtitle: string): void {
+    const kf = this.keyframes.find((k) => k.id === id);
+    if (!kf) return;
+    const trimmed = subtitle.slice(0, 260);
+    kf.subtitle = trimmed || undefined;
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public setKeyframeItemDuration(id: string, durationSec: number | null): void {
+    const kf = this.keyframes.find((k) => k.id === id);
+    if (!kf) return;
+    if (durationSec === null || !Number.isFinite(durationSec) || durationSec <= 0) {
+      delete kf.durationSec;
+    } else {
+      kf.durationSec = Math.round(clamp(durationSec, 0.5, 20) * 10) / 10;
+    }
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public setIntroEnabled(enabled: boolean): void {
+    this.kfPlayback = { ...this.kfPlayback, playIntroOnStart: !!enabled };
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public setIntroTitle(title: string): void {
+    this.kfPlayback = { ...this.kfPlayback, introTitle: title.slice(0, 60) };
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public previewPlayIntro(): void {
+    if (!this.keyframes.length) {
+      this.callbacks.onToast(
+        'warning',
+        'Agregá al menos 1 punto de vista (Vista A) para probar la intro.'
+      );
+      return;
+    }
+    if (this.playModeState.active) {
+      this.beginPlayIntro({ isMidGame: true });
+      this.emitState();
+      return;
+    }
+    this.startPlayMode(this.activeLevelIndex, { forceIntro: true });
+  }
+
+  public skipPlayIntro(): void {
+    if (!this.playIntro?.active) return;
+    this.finishPlayIntro(true);
+  }
+
+  public advancePlayIntro(): void {
+    const st = this.playIntro;
+    if (!st || !st.active) return;
+    const nextIdx = st.slideIndex + 1;
+    if (nextIdx >= st.frames.length) {
+      this.finishPlayIntro(false);
+      return;
+    }
+    st.slideIndex = nextIdx;
+    st.elapsed = st.slideStarts[nextIdx] ?? st.elapsed;
+    this.applyPlayIntroCamera(nextIdx, 0);
+    this.playModeState.intro = this.buildPlayIntroView();
+    this.needsRender = true;
+    this.emitPlayTelemetry(true, 0, 'none', false);
+    this.emitState();
+  }
+
+  public togglePlayIntroPause(): void {
+    const st = this.playIntro;
+    if (!st || !st.active) return;
+    st.paused = !st.paused;
+    this.playModeState.intro = this.buildPlayIntroView();
+    this.emitPlayTelemetry(true, 0, 'none', false);
+    this.emitState();
+  }
+
+  private resolveIntroFrames(
+    startId?: string | null,
+    endId?: string | null
+  ): CameraKeyframe[] {
+    const all = this.keyframes;
+    if (!all.length) return [];
+    const s = (startId || '').trim();
+    const e = (endId || '').trim();
+    if (!s && !e) return all.map((k) => ({ ...k }));
+    const iA = s ? all.findIndex((k) => k.id === s) : 0;
+    const iB = e ? all.findIndex((k) => k.id === e) : all.length - 1;
+    if (iA === -1 && iB === -1) return all.map((k) => ({ ...k }));
+    const a = iA === -1 ? iB : iA;
+    const b = iB === -1 ? iA : iB;
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    return all.slice(lo, hi + 1).map((k) => ({ ...k }));
+  }
+
+  private beginPlayIntro(options?: {
+    startId?: string | null;
+    endId?: string | null;
+    title?: string;
+    durationSec?: number;
+    isMidGame?: boolean;
+  }): void {
+    const frames = this.resolveIntroFrames(options?.startId, options?.endId);
+    if (!frames.length) {
+      this.playIntro = null;
+      this.playModeState.intro = null;
+      return;
+    }
+    const isMidGame = !!options?.isMidGame;
+    const savedCamera = isMidGame
+      ? {
+          pos: this.camera.position.clone(),
+          quat: this.camera.quaternion.clone(),
+          fov: this.camera.fov,
+          avatarVisible: this.playAvatar ? this.playAvatar.root.visible : true,
+        }
+      : null;
+    const explicitTitle = (options?.title || '').trim();
+    const title = explicitTitle || (this.kfPlayback.introTitle || '').trim();
+    const forcedDur =
+      typeof options?.durationSec === 'number' &&
+      Number.isFinite(options.durationSec) &&
+      options.durationSec > 0
+        ? clamp(options.durationSec, 0.5, 20)
+        : null;
+    const baseDur = forcedDur ?? clamp(this.kfPlayback.durationSec || 3.0, 0.5, 20);
+    const slideDurations = frames.map((kf) =>
+      forcedDur !== null
+        ? forcedDur
+        : typeof kf.durationSec === 'number' && Number.isFinite(kf.durationSec) && kf.durationSec > 0
+        ? clamp(kf.durationSec, 0.5, 20)
+        : baseDur
+    );
+    const slideStarts: number[] = [];
+    let acc = 0;
+    for (const d of slideDurations) {
+      slideStarts.push(acc);
+      acc += d;
+    }
+    this.playIntro = {
+      active: true,
+      elapsed: 0,
+      totalDur: Math.max(0.5, acc),
+      paused: false,
+      slideDurations,
+      slideStarts,
+      slideIndex: 0,
+      frames,
+      title,
+      isMidGame,
+      savedCamera,
+    };
+    this.K = {};
+    this.orbitK = {};
+    this.playJumpQueued = false;
+    this.playInteractQueued = false;
+    this.lookDrag = null;
+    if (this.playAvatar) {
+      this.playAvatar.root.position.copy(this.playBody.pos);
+      this.playAvatar.root.visible = true;
+    }
+    this.camera.fov = CAMERA_FOV.o;
+    this.camera.updateProjectionMatrix();
+    this.applyPlayIntroCamera(0, 0);
+    this.playModeState.intro = this.buildPlayIntroView();
+    this.playIntroLastEmitMs = performance.now();
+    this.needsRender = true;
+  }
+
+  private buildPlayIntroView(): PlayIntroView | null {
+    const st = this.playIntro;
+    if (!st || !st.active || !st.frames.length) return null;
+    const idx = clamp(st.slideIndex, 0, st.frames.length - 1);
+    const kf = st.frames[idx];
+    return {
+      active: true,
+      title: st.title,
+      subtitle: (kf.subtitle || '').trim(),
+      label: (kf.label || `Vista ${kf.id}`).trim(),
+      slideIndex: idx,
+      slideCount: st.frames.length,
+      progress: clamp(st.elapsed / Math.max(0.001, st.totalDur), 0, 1),
+      paused: st.paused,
+      isMidGame: st.isMidGame,
+    };
+  }
+
+  private applyPlayIntroCamera(slideIdx: number, localT: number): void {
+    const kfs = this.playIntro?.frames || this.keyframes;
+    if (!kfs.length) return;
+    const n = kfs.length;
+    const idx = clamp(slideIdx, 0, n - 1);
+    const t = clamp(localT, 0, 1);
+
+    if (n === 1) {
+      const a = kfs[0];
+      const pos = new THREE.Vector3(a.position.x, a.position.y, a.position.z);
+      const tgt = new THREE.Vector3(a.target.x, a.target.y, a.target.z);
+      // Gentle slow cinematic push-in for single-shot intros
+      const push = t * 0.04;
+      this.camera.position.copy(pos).lerp(tgt, push);
+      this.camera.lookAt(tgt);
+      return;
+    }
+
+    if (idx >= n - 1) {
+      // Linger gently on the final shot while player reads the closing line
+      const last = kfs[n - 1];
+      const pos = new THREE.Vector3(last.position.x, last.position.y, last.position.z);
+      const tgt = new THREE.Vector3(last.target.x, last.target.y, last.target.z);
+      this.camera.position.copy(pos).lerp(tgt, t * 0.025);
+      this.camera.lookAt(tgt);
+      return;
+    }
+
+    const posPts = kfs.map((k) => new THREE.Vector3(k.position.x, k.position.y, k.position.z));
+    const tgtPts = kfs.map((k) => new THREE.Vector3(k.target.x, k.target.y, k.target.z));
+    const smooth = t * t * (3 - 2 * t);
+
+    if (n === 2) {
+      this.camera.position.lerpVectors(posPts[0], posPts[1], smooth);
+      const look = new THREE.Vector3().lerpVectors(tgtPts[0], tgtPts[1], smooth);
+      this.camera.lookAt(look);
+      return;
+    }
+
+    const segCount = n - 1;
+    const easedLocal =
+      idx === 0 || idx === segCount - 1
+        ? 0.35 * t + 0.65 * smooth
+        : 0.65 * t + 0.35 * smooth;
+    const u = clamp((idx + easedLocal) / segCount, 0, 1);
+    const hasDistinctPts = posPts.some((p, i) => i > 0 && p.distanceTo(posPts[0]) > 1e-4);
+    if (!hasDistinctPts) {
+      this.camera.position.copy(posPts[idx]);
+      const look = new THREE.Vector3().lerpVectors(tgtPts[idx], tgtPts[idx + 1], smooth);
+      this.camera.lookAt(look);
+      return;
+    }
+
+    const posCurve = new THREE.CatmullRomCurve3(posPts, false, 'centripetal', 0.5);
+    const tgtCurve = new THREE.CatmullRomCurve3(tgtPts, false, 'centripetal', 0.5);
+    this.camera.position.copy(posCurve.getPoint(u));
+    this.camera.lookAt(tgtCurve.getPoint(u));
+  }
+
+  private stepPlayIntro(dt: number): void {
+    const st = this.playIntro;
+    if (!st || !st.active) return;
+
+    if (!st.paused) {
+      st.elapsed += dt;
+    }
+    if (st.elapsed >= st.totalDur) {
+      this.finishPlayIntro(false);
+      return;
+    }
+
+    const n = st.frames.length;
+    let slideIdx = 0;
+    for (let i = 0; i < n; i++) {
+      if (st.elapsed >= st.slideStarts[i]) {
+        slideIdx = i;
+      }
+    }
+    const slideChanged = slideIdx !== st.slideIndex;
+    st.slideIndex = slideIdx;
+    const slideElapsed = Math.max(0, st.elapsed - st.slideStarts[slideIdx]);
+    const localT = clamp(slideElapsed / Math.max(0.1, st.slideDurations[slideIdx]), 0, 1);
+    this.applyPlayIntroCamera(slideIdx, localT);
+    this.needsRender = true;
+
+    const now = performance.now();
+    if (slideChanged) {
+      this.playModeState.intro = this.buildPlayIntroView();
+      this.playIntroLastEmitMs = now;
+      this.emitPlayTelemetry(true, 0, 'none', false);
+      this.emitState();
+    } else if (now - this.playIntroLastEmitMs >= 80) {
+      this.playIntroLastEmitMs = now;
+      this.emitPlayTelemetry(true, 0, 'none', false);
+    }
+  }
+
+  private finishPlayIntro(skipped: boolean): void {
+    const prev = this.playIntro;
+    const isMidGame = !!prev?.isMidGame;
+    const savedCamera = prev?.savedCamera ?? null;
+    this.playIntro = null;
+    this.playModeState.intro = null;
+    this.K = {};
+    this.orbitK = {};
+    this.playJumpQueued = false;
+    this.playInteractQueued = false;
+    this.lookDrag = null;
+    if (isMidGame && savedCamera) {
+      this.camera.position.copy(savedCamera.pos);
+      this.camera.quaternion.copy(savedCamera.quat);
+      this.camera.fov = savedCamera.fov;
+      this.camera.updateProjectionMatrix();
+      if (this.playAvatar) {
+        this.playAvatar.root.visible = savedCamera.avatarVisible;
+      }
+    } else {
+      const colliders = collectPlayColliders(
+        this.objs,
+        this.playModeState.collideAllSolids,
+        this.playHiddenObjIds,
+        this.getActiveVehicleExcludedIds()
+      );
+      this.syncPlayCameraAndAvatar(0, 0, colliders);
+    }
+    this.needsRender = true;
+    this.emitPlayTelemetry(true, 0, 'none', false);
+    this.emitState();
+    if (isMidGame) {
+      if (skipped) {
+        this.callbacks.onToast('info', 'Escena saltada.');
+      }
+    } else {
+      this.callbacks.onToast(
+        'success',
+        skipped
+          ? 'Intro saltada. ¡A jugar! WASD para caminar, Espacio para saltar.'
+          : '¡Comienza la aventura! WASD para caminar, Espacio para saltar.'
+      );
+    }
+  }
+
   public moveKeyframe(id: string, dir: -1 | 1): void {
     const idx = this.keyframes.findIndex((k) => k.id === id);
     const nextIdx = idx + dir;
@@ -3698,11 +12422,13 @@ export class SceneEngine {
     this.camera.fov = CAMERA_FOV[m];
     if (m === 'c') {
       this.eye = Math.min(1.6, H * 0.65);
-      this.camera.position.set(
-        this.walkStart ? this.walkStart.x : L / 2,
-        this.eye,
-        this.walkStart ? -this.walkStart.y : -Math.min(0.6, W / 2)
-      );
+      const wx = this.walkStart ? this.walkStart.x : L / 2;
+      const wz = this.walkStart ? -this.walkStart.y : -Math.min(0.6, W / 2);
+      const baseFloorY =
+        typeof this.walkStart?.z === 'number'
+          ? Math.max(0, this.walkStart.z)
+          : this.getWalkFloorY(wx, wz, 0);
+      this.camera.position.set(wx, baseFloorY + this.eye, wz);
       this.yaw = 0;
       this.pitch = 0;
       this.walkStart = null;
@@ -3729,28 +12455,6 @@ export class SceneEngine {
       }
       return;
     }
-    if (m !== 'o' && this.measureMode) {
-      this.cancelarPuntoMedicion();
-      this.measureMode = false;
-    }
-    if (m !== 'o' && this.pendingPlacement) {
-      this.pendingPlacement = null;
-    }
-    if (m !== 'o' && this.segmentMode) {
-      this.cancelSegmentMode();
-    }
-    if (m !== 'o' && this.relocatingMeasureVertex) {
-      this.relocatingMeasureVertex = null;
-    }
-    if (m !== 'o' && this.noteMode) {
-      this.noteMode = false;
-    }
-    if (m !== 'o' && this.marqueeMode) {
-      this.setMarqueeMode(false);
-    }
-    if (m !== 'o' && this.meshEdit) {
-      this.exitMeshEditMode(true);
-    }
     if (this.M === 'o') {
       this.oPos.copy(this.camera.position);
       this.oTgt.copy(this.controls.target);
@@ -3766,6 +12470,17 @@ export class SceneEngine {
     this.K = {};
     this.orbitK = {};
     this.emptyClickStart = null;
+    this.lookDrag = null;
+    this.pendingWalkToolClick = null;
+    this.drag = null;
+    this.dragM = [];
+    this.gizmoDrag = null;
+    this.marqueeDrag = null;
+    this.dragMeasure = null;
+    this.dragNotePin = null;
+    this.meshEditDrag = null;
+    this.meshEditClickPending = null;
+    this.clearGizmoGuideGroup();
     this.controls.enabled = m === 'o';
     if (m === 'o') {
       this.camera.fov = CAMERA_FOV.o;
@@ -3773,7 +12488,7 @@ export class SceneEngine {
       this.camera.position.copy(this.oPos);
       this.controls.target.copy(this.oTgt);
       this.controls.update();
-    } else if (this.camSaved[m]) {
+    } else if (this.camSaved[m] && !this.walkStart) {
       const s = this.camSaved[m]!;
       this.camera.fov = CAMERA_FOV[m];
       this.camera.updateProjectionMatrix();
@@ -3785,14 +12500,19 @@ export class SceneEngine {
       this.colocarCam(m);
     }
     if (this.placementMarker) {
-      this.placementMarker.visible = this.M === 'o' && !this.measureMode;
+      this.placementMarker.visible = !this.measureMode && !this.playModeState.active;
     }
+    this.refreshGizmo();
     this.needsRender = true;
     this.emitState();
   }
 
   public walkHere(): void {
-    this.walkStart = { x: this.placementPos.x, y: this.placementPos.y };
+    this.walkStart = {
+      x: this.placementPos.x,
+      y: this.placementPos.y,
+      z: this.placementCursor3D.z,
+    };
     this.setCameraMode('c');
   }
 
@@ -3835,35 +12555,174 @@ export class SceneEngine {
       }
     }
 
+    if (this.terrain.enabled && this.workspaceMode === '3d') {
+      const tHit = this.pickTerrainSurfacePoint(e);
+      if (tHit) {
+        const snapRad = clamp(Math.min(this.dim.x, this.dim.y) * 0.08, 0.35, 1.25);
+        const zoneHit = !e.altKey
+          ? findNearestZoneCenterSnap(tHit.x, tHit.y, this.floorGuides, snapRad)
+          : null;
+        const sn = (v: number) => (this.paso ? Math.round(v / this.paso) * this.paso : v);
+        const x = zoneHit ? clamp(zoneHit.x, 0, this.dim.x) : clamp(sn(tHit.x), 0, this.dim.x);
+        const y = zoneHit ? clamp(zoneHit.y, 0, this.dim.y) : clamp(sn(tHit.y), 0, this.dim.y);
+        const z = sampleTerrainHeight(x, y, this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid);
+        const u = { x: +x.toFixed(6), y: +y.toFixed(6), z: +z.toFixed(6) };
+        return {
+          user: u,
+          world: userToWorld(u),
+          snapKind: zoneHit ? 'vertex' : null,
+          ...(zoneHit ? { objName: `Zona: ${zoneHit.label}` } : {}),
+        };
+      }
+    }
+
     const floorHit = this.pickFloorPlanePoint(e);
     if (!floorHit) return null;
+    const rawX = clamp(floorHit.x, 0, this.dim.x);
+    const rawY = clamp(-floorHit.z, 0, this.dim.y);
+    const snapRad = clamp(Math.min(this.dim.x, this.dim.y) * 0.08, 0.35, 1.25);
+    const zoneHit = !e.altKey
+      ? findNearestZoneCenterSnap(rawX, rawY, this.floorGuides, snapRad)
+      : null;
     const sn = (v: number) => (this.paso ? Math.round(v / this.paso) * this.paso : v);
-    const x = clamp(sn(floorHit.x), 0, this.dim.x);
-    const y = clamp(sn(-floorHit.z), 0, this.dim.y);
-    const u = { x: +x.toFixed(6), y: +y.toFixed(6), z: 0 };
+    const x = zoneHit ? clamp(zoneHit.x, 0, this.dim.x) : clamp(sn(floorHit.x), 0, this.dim.x);
+    const y = zoneHit ? clamp(zoneHit.y, 0, this.dim.y) : clamp(sn(-floorHit.z), 0, this.dim.y);
+    const z = this.terrain.enabled && this.workspaceMode === '3d'
+      ? sampleTerrainHeight(x, y, this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid)
+      : 0;
+    const u = { x: +x.toFixed(6), y: +y.toFixed(6), z: +z.toFixed(6) };
     return {
       user: u,
       world: userToWorld(u),
-      snapKind: null,
+      snapKind: zoneHit ? 'vertex' : null,
+      ...(zoneHit ? { objName: `Zona: ${zoneHit.label}` } : {}),
     };
   }
 
-  private actualizarCursor(e: PointerEvent): void {
+  private pickSpawnSurface(
+    e: PointerEvent
+  ): { user: Vec3; world: THREE.Vector3; snapKind: SnapKind | null; objName?: string } | null {
+    this.ptr(e);
+
+    // 1. Only allow visible, solid, upward-facing horizontal surfaces (platforms, slabs, roofs, bridges)
+    const walkableRoots = this.objs
+      .filter(
+        (o) =>
+          !o.hidden &&
+          !o.g?.hidden &&
+          !o.isTriggerZone &&
+          !o.g?.isTriggerZone &&
+          !o.collectible &&
+          !o.npc?.enabled &&
+          o.tipo !== 'Punto' &&
+          o.tipo !== 'Segmento' &&
+          o.h.visible
+      )
+      .map((o) => o.h);
+
+    if (walkableRoots.length) {
+      const hits = this.ray.intersectObjects(walkableRoots, true);
+      const nMatrix = new THREE.Matrix3();
+      const worldN = new THREE.Vector3();
+      for (const h of hits) {
+        if (!h.face) continue;
+        nMatrix.getNormalMatrix(h.object.matrixWorld);
+        worldN.copy(h.face.normal).applyMatrix3(nMatrix).normalize();
+        // Ignore vertical wall sides or underside ceilings
+        if (worldN.y < 0.45) continue;
+        const rawUser = worldToUser(h.point);
+        const clampedUser: Vec3 = {
+          x: +clamp(rawUser.x, 0, this.dim.x).toFixed(6),
+          y: +clamp(rawUser.y, 0, this.dim.y).toFixed(6),
+          z: +rawUser.z.toFixed(6),
+        };
+        return {
+          user: clampedUser,
+          world: userToWorld(clampedUser),
+          snapKind: null,
+        };
+      }
+    }
+
+    // 2. Fall back to deformed terrain surface (with optional floor guide center snap)
+    if (this.terrain.enabled && this.workspaceMode === '3d') {
+      const tHit = this.pickTerrainSurfacePoint(e);
+      if (tHit) {
+        const snapRad = clamp(Math.min(this.dim.x, this.dim.y) * 0.08, 0.35, 1.25);
+        const zoneHit = !e.altKey
+          ? findNearestZoneCenterSnap(tHit.x, tHit.y, this.floorGuides, snapRad)
+          : null;
+        const sn = (v: number) => (this.paso ? Math.round(v / this.paso) * this.paso : v);
+        const x = zoneHit ? clamp(zoneHit.x, 0, this.dim.x) : clamp(sn(tHit.x), 0, this.dim.x);
+        const y = zoneHit ? clamp(zoneHit.y, 0, this.dim.y) : clamp(sn(tHit.y), 0, this.dim.y);
+        const z = sampleTerrainHeight(x, y, this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid);
+        const u = { x: +x.toFixed(6), y: +y.toFixed(6), z: +z.toFixed(6) };
+        return {
+          user: u,
+          world: userToWorld(u),
+          snapKind: zoneHit ? 'vertex' : null,
+          ...(zoneHit ? { objName: `Zona: ${zoneHit.label}` } : {}),
+        };
+      }
+    }
+
+    // 3. Flat floor plane fallback
+    const floorHit = this.pickFloorPlanePoint(e);
+    if (!floorHit) return null;
+    const rawX = clamp(floorHit.x, 0, this.dim.x);
+    const rawY = clamp(-floorHit.z, 0, this.dim.y);
+    const snapRad = clamp(Math.min(this.dim.x, this.dim.y) * 0.08, 0.35, 1.25);
+    const zoneHit = !e.altKey
+      ? findNearestZoneCenterSnap(rawX, rawY, this.floorGuides, snapRad)
+      : null;
+    const sn = (v: number) => (this.paso ? Math.round(v / this.paso) * this.paso : v);
+    const x = zoneHit ? clamp(zoneHit.x, 0, this.dim.x) : clamp(sn(rawX), 0, this.dim.x);
+    const y = zoneHit ? clamp(zoneHit.y, 0, this.dim.y) : clamp(sn(rawY), 0, this.dim.y);
+    const z = this.terrain.enabled && this.workspaceMode === '3d'
+      ? sampleTerrainHeight(x, y, this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid)
+      : 0;
+    const u = { x: +x.toFixed(6), y: +y.toFixed(6), z: +z.toFixed(6) };
+    return {
+      user: u,
+      world: userToWorld(u),
+      snapKind: zoneHit ? 'vertex' : null,
+      ...(zoneHit ? { objName: `Zona: ${zoneHit.label}` } : {}),
+    };
+  }
+
+  private actualizarCursor(e: PointerEvent): boolean {
     if (
-      this.M !== 'o' ||
       this.modalPauseCount > 0 ||
       this.drag ||
       this.measureMode ||
       !this.placementMarker
     ) {
-      return;
+      return false;
     }
 
-    const picked = this.pickSnapOrFloor(
-      e,
-      this.segmentMode || this.pendingPlacement?.tipo === 'Punto'
-    );
-    if (!picked) return;
+    const placingOnSurface =
+      this.M !== 'o' ||
+      this.placingNpcWaypointUid !== null ||
+      this.pendingPlacement?.kind === 'collectible' ||
+      this.pendingPlacement?.kind === 'trigger_zone' ||
+      this.pendingPlacement?.kind === 'vehicle' ||
+      this.pendingPlacement?.kind === 'npc' ||
+      this.pendingPlacement?.kind === 'npc_role' ||
+      this.pendingPlacement?.kind === 'puzzle' ||
+      this.pendingPlacement?.kind === 'rts_node';
+
+    const picked = this.placingPlaySpawn
+      ? this.pickSpawnSurface(e)
+      : this.pickSnapOrFloor(
+          e,
+          this.segmentMode ||
+            this.placingPlayCheckpoint ||
+            this.placingPlayGoal ||
+            this.placingNpcWaypointUid !== null ||
+            this.pendingPlacement?.tipo === 'Punto' ||
+            placingOnSurface
+        );
+    if (!picked) return false;
 
     this.placementPos.x = picked.user.x;
     this.placementPos.y = picked.user.y;
@@ -3881,6 +12740,15 @@ export class SceneEngine {
       picked.world.z
     );
 
+    if (this.placingPlaySpawn && this.playSpawnMarker && this.workspaceMode === '3d') {
+      this.playSpawnMarker.position.set(picked.world.x, picked.world.y, picked.world.z);
+      this.playSpawnMarker.rotation.y = this.computePlacementYawFromCamera(
+        this.playSpawn?.yaw ?? 0
+      );
+      this.setPlaySpawnMarkerPreviewMode(true);
+      this.playSpawnMarker.visible = true;
+    }
+
     if (this.segmentMode && this.segmentStart) {
       this.updateSegmentPreview(this.segmentStart, picked.user);
     }
@@ -3889,10 +12757,31 @@ export class SceneEngine {
     const coordStr =
       this.workspaceMode === '2d'
         ? `x ${fmt(picked.user.x * 100, 1)} · y ${fmt(picked.user.y * 100, 1)} cm`
-        : Math.abs(picked.user.z) > 1e-4 || this.segmentMode || this.pendingPlacement?.tipo === 'Punto'
+        : Math.abs(picked.user.z) > 1e-4 ||
+          this.segmentMode ||
+          this.placingPlaySpawn ||
+          this.placingPlayCheckpoint ||
+          this.placingPlayGoal ||
+          this.placingNpcWaypointUid !== null ||
+          this.pendingPlacement?.tipo === 'Punto' ||
+          placingOnSurface
         ? `x ${fmt(picked.user.x)} · y ${fmt(picked.user.y)} · z ${fmt(picked.user.z)} m`
         : `x ${fmt(picked.user.x)} m · y ${fmt(picked.user.y)} m`;
-    const prefix = picked.snapKind
+    const placingNpcObj =
+      this.placingNpcWaypointUid !== null
+        ? this.getObjectByUid(this.placingNpcWaypointUid)
+        : null;
+    const prefix = this.placingPlaySpawn
+      ? 'Inicio jugador · '
+      : this.placingPlayCheckpoint
+      ? 'Punto de control · '
+      : this.placingPlayGoal
+      ? 'Meta (sig. nivel) · '
+      : placingNpcObj?.npc?.enabled
+      ? `Punto ${(placingNpcObj.npc.waypoints?.length ?? 0) + 1} · `
+      : placingOnSurface && this.pendingPlacement?.tipo
+      ? `${this.pendingPlacement.tipo} · `
+      : picked.snapKind
       ? `${
           picked.snapKind === 'point'
             ? 'Punto'
@@ -3910,14 +12799,18 @@ export class SceneEngine {
       text: `${prefix}${coordStr}`,
     });
     this.needsRender = true;
+    return true;
   }
 
   public startPlacePrimitive(tipo: ShapeType): void {
-    if (this.M !== 'o') this.setCameraMode('o');
     if (this.measureMode) this.terminarMedicion();
     if (this.segmentMode) this.cancelSegmentMode();
     if (this.noteMode) this.noteMode = false;
     if (this.marqueeMode) this.setMarqueeMode(false);
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
+    if (this.placingNpcWaypointUid !== null) this.placingNpcWaypointUid = null;
     if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
     if (tipo === 'Segmento') {
       this.startSegmentMode();
@@ -3948,6 +12841,47 @@ export class SceneEngine {
         this.pendingPlacement.tipo || 'Modelo 3D',
         p
       );
+    } else if (this.pendingPlacement?.kind === 'collectible') {
+      const kind = this.pendingPlacement.collectibleKind || 'coin';
+      this.pendingPlacement = null;
+      this.hideSnapMarker();
+      this.addCollectible(kind, p);
+      return;
+    } else if (this.pendingPlacement?.kind === 'trigger_zone') {
+      this.pendingPlacement = null;
+      this.hideSnapMarker();
+      this.addTriggerZone(p);
+      return;
+    } else if (this.pendingPlacement?.kind === 'vehicle') {
+      const vKind = this.pendingPlacement.vehicleKind || 'auto';
+      this.pendingPlacement = null;
+      this.hideSnapMarker();
+      this.addVehiclePrefab(vKind, p);
+      return;
+    } else if (this.pendingPlacement?.kind === 'npc') {
+      const preset = this.pendingPlacement.npcPreset || 'casual';
+      this.pendingPlacement = null;
+      this.hideSnapMarker();
+      this.addNpcPrefab(preset, p);
+      return;
+    } else if (this.pendingPlacement?.kind === 'npc_role') {
+      const role = this.pendingPlacement.npcRole || 'guide';
+      this.pendingPlacement = null;
+      this.hideSnapMarker();
+      this.addNpcRolePrefab(role, p);
+      return;
+    } else if (this.pendingPlacement?.kind === 'puzzle') {
+      const pKind = this.pendingPlacement.puzzleKind || 'plate_door';
+      this.pendingPlacement = null;
+      this.hideSnapMarker();
+      this.addPuzzlePrefab(pKind, p);
+      return;
+    } else if (this.pendingPlacement?.kind === 'rts_node') {
+      const rType = this.pendingPlacement.rtsResourceType || 'wood';
+      this.pendingPlacement = null;
+      this.hideSnapMarker();
+      this.addResourceNodePrefab(rType, p);
+      return;
     }
     this.pendingPlacement = null;
     this.hideSnapMarker();
@@ -3958,6 +12892,12 @@ export class SceneEngine {
 
   private liberarObjeto(o: SceneObject): void {
     if (!o || !o.h) return;
+    if (this.npcPreviewUid === this.uidOf(o)) {
+      this.npcPreviewUid = null;
+      this.npcPreviewState = null;
+    }
+    this.disposeNpcRigForObject(o);
+    this.disposeResourceRigForObject(o);
     const geometrias = new Set<THREE.BufferGeometry>();
     const materiales = new Set<THREE.Material>();
     const texturas = new Set<THREE.Texture>();
@@ -3977,6 +12917,16 @@ export class SceneEngine {
         materiales.add(m);
         const std = m as THREE.MeshStandardMaterial;
         if (std.map) texturas.add(std.map);
+        if (std.emissiveMap) texturas.add(std.emissiveMap);
+        if (m.userData?.surfaceColorTex) texturas.add(m.userData.surfaceColorTex);
+        if (m.userData?.surfaceEmissiveTex) texturas.add(m.userData.surfaceEmissiveTex);
+        if (m.userData?.pbrTextures) {
+          Object.values(m.userData.pbrTextures as Record<string, THREE.Texture | undefined>).forEach(
+            (tx) => {
+              if (tx) texturas.add(tx);
+            }
+          );
+        }
       });
       const cache = this.meshTexCache.get(mesh);
       if (cache) {
@@ -3987,6 +12937,7 @@ export class SceneEngine {
           materiales.add(m);
           const std = m as THREE.MeshStandardMaterial;
           if (std.map) texturas.add(std.map);
+          if (std.emissiveMap) texturas.add(std.emissiveMap);
         });
         this.meshTexCache.delete(mesh);
       }
@@ -4011,6 +12962,7 @@ export class SceneEngine {
     const spread = this.workspaceMode === '2d' ? 0.045 : 0.6;
     const o: SceneObject = Object.assign(
       {
+        id: st.id || this.nextObjectId(),
         uid: ++this.uidc,
         tipo,
         inner,
@@ -4043,15 +12995,34 @@ export class SceneEngine {
         opacity: 1,
         shininess: 40,
         specularColor: '#ffffff',
+        surfaceEffect: 'none' as SurfaceEffect,
+        pbr: null as PbrMaterialConfig | null,
         showDims: false,
         castShadow: this.shadowDef && tipo !== 'Punto' && this.workspaceMode === '3d',
         showSunRay: false,
+        dyn: false,
+        climbable: false,
+        hazard: false,
+        mass: 1,
+        bounce: tipo === 'Esfera' ? 0.45 : 0.15,
+        isTriggerZone: false,
+        triggers: [],
+        motion: null,
+        collectible: null,
+        vehicle: null,
+        npc: null,
       },
       st
     );
     this.objs.push(o);
     this.syncObjectShadowFlags(o);
     this.ap(o);
+    if (!this.playModeState.active) {
+      o.h.visible = !this.isObjEditorHidden(o);
+      if (this.sectionCutEnabled && this.workspaceMode === '3d') {
+        this.applySectionCutToObjects([this.sectionCutPlane]);
+      }
+    }
     return o;
   }
 
@@ -4208,9 +13179,12 @@ export class SceneEngine {
   }
 
   public startSegmentMode(): void {
-    if (this.M !== 'o') this.setCameraMode('o');
     if (this.measureMode) this.terminarMedicion();
     if (this.pendingPlacement) this.pendingPlacement = null;
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
+    if (this.placingNpcWaypointUid !== null) this.placingNpcWaypointUid = null;
     if (this.noteMode) this.noteMode = false;
     if (this.marqueeMode) this.setMarqueeMode(false);
     if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
@@ -4480,6 +13454,9 @@ export class SceneEngine {
     );
     if (o.txt) this.txtDib(o);
     this.texDib(o);
+    if (this.isAnimatedSurfaceEffect(o.surfaceEffect)) {
+      this.syncSurfaceTextureRepeat(o);
+    }
     if (this.workspaceMode === '3d' && (o.castShadow || o.showSunRay)) {
       this.refreshLightingAndSunRays();
       this.emitMeasureLabels();
@@ -4488,7 +13465,12 @@ export class SceneEngine {
       this.refreshStickyNotePositions();
       this.emitStickyNoteViews();
     }
+    this.markShadowDirty();
     this.needsRender = true;
+  }
+
+  private markShadowDirty(): void {
+    this.shadowDirty = true;
   }
 
   private clearSunRayGroup(): void {
@@ -4530,6 +13512,7 @@ export class SceneEngine {
       o.tm.castShadow = false;
       o.tm.receiveShadow = false;
     }
+    this.markShadowDirty();
   }
 
   private computeObjectSolarTriangle(o: SceneObject): SolarTriangleData | null {
@@ -4560,47 +13543,176 @@ export class SceneEngine {
 
   private refreshLightingAndSunRays(): void {
     const is3D = this.workspaceMode === '3d';
+    const skyActive = is3D && this.environment.skyEnabled;
+    const appearance = computeAtmosphereAppearance(
+      this.environment,
+      this.sunElevationDeg,
+      this.theme
+    );
+
     this.objs.forEach((o) => this.syncObjectShadowFlags(o));
 
     const casters = is3D
       ? this.objs.filter((o) => !!o.castShadow && o.tipo !== 'Punto')
       : [];
-    const hasShadows = casters.length > 0;
+    const hasShadows = !this.performanceMode && casters.length > 0;
 
     if (this.renderer) {
       const prev = this.renderer.shadowMap.enabled;
       this.renderer.shadowMap.enabled = hasShadows;
       this.renderer.shadowMap.type = this.isSwGl
         ? THREE.BasicShadowMap
-        : THREE.PCFSoftShadowMap;
-      if (hasShadows && !prev) {
-        this.renderer.shadowMap.needsUpdate = true;
+        : THREE.PCFShadowMap;
+      if (hasShadows) {
+        this.markShadowDirty();
+        if (!prev) {
+          this.renderer.shadowMap.needsUpdate = true;
+          this.shadowDirty = false;
+        }
+      }
+      if (skyActive) {
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = this.environment.exposure;
+      } else {
+        this.renderer.toneMapping = THREE.NoToneMapping;
+        this.renderer.toneMappingExposure = 1.0;
       }
     }
 
-    if (this.sunLight && this.d1Light) {
-      if (hasShadows) {
-        const boxes = casters.map((o) => new THREE.Box3().setFromObject(o.h));
-        const params = computeSunLightCameraParams(
-          this.sunElevationDeg,
-          this.sunAzimuthDeg,
-          boxes,
-          this.dim
+    const sunDirWorld = computeSunDirectionWorld(
+      this.sunElevationDeg,
+      this.sunAzimuthDeg
+    );
+
+    if (this.skyMesh) {
+      this.skyMesh.visible = skyActive;
+      if (skyActive) {
+        const uniforms = (this.skyMesh.material as THREE.ShaderMaterial).uniforms;
+        uniforms.turbidity.value = this.environment.turbidity;
+        uniforms.rayleigh.value = this.environment.rayleigh;
+        uniforms.mieCoefficient.value = this.environment.mieCoefficient;
+        uniforms.mieDirectionalG.value = this.environment.mieDirectionalG;
+        uniforms.cloudCoverage.value = this.environment.cloudCoverage;
+        uniforms.cloudDensity.value = this.environment.cloudDensity;
+        if (this.environment.preset === 'noche') {
+          uniforms.showSunDisc.value = 0;
+          uniforms.sunPosition.value.set(
+            -sunDirWorld.x * 1000,
+            -220,
+            -sunDirWorld.z * 1000
+          );
+        } else {
+          uniforms.showSunDisc.value = 1;
+          uniforms.sunPosition.value.copy(sunDirWorld).multiplyScalar(-10000);
+        }
+      }
+    }
+
+    if (this.starPoints) {
+      const showStars = skyActive && appearance.starOpacity > 0.01;
+      this.starPoints.visible = showStars;
+      if (showStars) {
+        (this.starPoints.material as THREE.PointsMaterial).opacity =
+          appearance.starOpacity;
+      }
+    }
+
+    if (this.scene) {
+      if (!is3D || !skyActive) {
+        this.scene.background = new THREE.Color(
+          this.theme === 'dark' ? 0x1c1c22 : 0xeef2f6
         );
+      } else {
+        this.scene.background = new THREE.Color(appearance.fogColorHex);
+      }
+
+      this.lastFogColorHex = appearance.fogColorHex;
+
+      const volFogBoost =
+        is3D && this.environment.volumetricFogEnabled
+          ? 0.004 + this.environment.volumetricFogIntensity * 0.011
+          : 0;
+      const baseFogDensity =
+        is3D && this.environment.fogEnabled ? this.environment.fogDensity : 0;
+      const totalFogDensity = baseFogDensity + volFogBoost;
+
+      if (is3D && totalFogDensity > 0.0001) {
+        const spaceSpan = Math.max(this.dim.x, this.dim.y, this.dim.z);
+        const fogScale = spaceSpan > 24 ? 24 / spaceSpan : 1;
+        const effectiveFogDensity = totalFogDensity * fogScale;
+        if (!this.fogExp) {
+          this.fogExp = new THREE.FogExp2(
+            appearance.fogColorHex,
+            effectiveFogDensity
+          );
+        } else {
+          this.fogExp.color.setHex(appearance.fogColorHex);
+          this.fogExp.density = effectiveFogDensity;
+        }
+        this.scene.fog = this.fogExp;
+      } else {
+        this.scene.fog = null;
+      }
+
+      this.scene.environmentIntensity = is3D ? appearance.envIntensity : 0;
+      this.stepAtmosphereEffects(0);
+    }
+
+    if (this.horizonGroundMesh) {
+      this.horizonGroundMesh.visible =
+        skyActive && this.environment.groundExtension;
+      const gMat = this.horizonGroundMesh.material as THREE.MeshStandardMaterial;
+      gMat.color.setHex(appearance.groundColorHex);
+    }
+
+    if (this.ambientLight) {
+      this.ambientLight.intensity = is3D ? appearance.ambientIntensity : 0.85;
+    }
+    if (this.hemiLight) {
+      this.hemiLight.color.setHex(appearance.hemiSkyColor);
+      this.hemiLight.groundColor.setHex(appearance.hemiGroundColor);
+      this.hemiLight.intensity = is3D ? appearance.hemiIntensity : 0;
+    }
+    if (this.d2Light) {
+      this.d2Light.intensity = is3D ? appearance.fillD2Intensity : 0.4;
+    }
+
+    if (this.sunLight && this.d1Light) {
+      if (is3D && (hasShadows || skyActive)) {
         this.sunLight.visible = true;
-        this.sunLight.castShadow = true;
-        this.sunLight.target.position.copy(params.target);
-        this.sunLight.target.updateMatrixWorld();
-        this.sunLight.position.copy(params.position);
-        const cam = this.sunLight.shadow.camera;
-        cam.left = params.left;
-        cam.right = params.right;
-        cam.top = params.top;
-        cam.bottom = params.bottom;
-        cam.near = params.near;
-        cam.far = params.far;
-        cam.updateProjectionMatrix();
-        this.d1Light.intensity = 0.55;
+        this.sunLight.color.setHex(appearance.sunLightColor);
+        this.sunLight.intensity = appearance.sunLightIntensity;
+        if (hasShadows) {
+          const boxes = casters.map((o) => new THREE.Box3().setFromObject(o.h));
+          const params = computeSunLightCameraParams(
+            this.sunElevationDeg,
+            this.sunAzimuthDeg,
+            boxes,
+            this.dim
+          );
+          this.sunLight.castShadow = true;
+          this.sunLight.target.position.copy(params.target);
+          this.sunLight.target.updateMatrixWorld();
+          this.sunLight.position.copy(params.position);
+          const cam = this.sunLight.shadow.camera;
+          cam.left = params.left;
+          cam.right = params.right;
+          cam.top = params.top;
+          cam.bottom = params.bottom;
+          cam.near = params.near;
+          cam.far = params.far;
+          cam.updateProjectionMatrix();
+        } else {
+          this.sunLight.castShadow = false;
+          const cx = this.dim.x * 0.5;
+          const cz = -this.dim.y * 0.5;
+          this.sunLight.target.position.set(cx, 0, cz);
+          this.sunLight.target.updateMatrixWorld();
+          this.sunLight.position
+            .set(cx, 0, cz)
+            .addScaledVector(sunDirWorld, -40);
+        }
+        this.d1Light.intensity = skyActive ? appearance.fillD1Intensity : 0.55;
       } else {
         this.sunLight.visible = false;
         this.sunLight.castShadow = false;
@@ -4609,11 +13721,17 @@ export class SceneEngine {
     }
 
     if (this.shadowFloorMesh) {
-      this.shadowFloorMesh.visible = hasShadows;
+      this.shadowFloorMesh.visible = hasShadows && !this.terrain.enabled;
+      (this.shadowFloorMesh.material as THREE.ShadowMaterial).opacity =
+        appearance.shadowFloorOpacity;
+    }
+    if (this.terrainMesh) {
+      this.terrainMesh.castShadow = hasShadows && !this.performanceMode && !this.isSwGl;
+      this.terrainMesh.receiveShadow = true;
     }
 
     this.clearSunRayGroup();
-    if (is3D && this.sunRayGroup) {
+    if (is3D && !this.performanceMode && this.sunRayGroup) {
       const elevRad = THREE.MathUtils.degToRad(this.sunElevationDeg);
       const hDirWorld = computeShadowHorizontalDirWorld(this.sunAzimuthDeg);
       const sunDirWorld = computeSunDirectionWorld(
@@ -4872,16 +13990,266 @@ export class SceneEngine {
     this.needsRender = true;
   }
 
+  private isAnimatedSurfaceEffect(e?: SurfaceEffect | null): boolean {
+    return e === 'water' || e === 'lava';
+  }
+
+  private hasAnimatedSurfaces(): boolean {
+    for (let i = 0; i < this.objs.length; i++) {
+      const e = this.objs[i].surfaceEffect;
+      if (this.isAnimatedSurfaceEffect(e) && !this.objs[i].tex) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private stepAnimatedSurfaces(t: number): void {
+    for (let i = 0; i < this.objs.length; i++) {
+      const o = this.objs[i];
+      if (!this.isAnimatedSurfaceEffect(o.surfaceEffect) || o.tex) {
+        continue;
+      }
+      const phase = (this.uidOf(o) % 13) * 0.65;
+      o.inner.traverse((c) => {
+        const me = c as THREE.Mesh;
+        if (!me.isMesh) return;
+        const mats = Array.isArray(me.material) ? me.material : [me.material];
+        mats.forEach((m) => {
+          if (!m) return;
+          const std = m as THREE.MeshStandardMaterial;
+          const applied = m.userData?.surfaceEffectApplied;
+          if (applied === 'water') {
+            const cTex = m.userData.surfaceColorTex as THREE.Texture | undefined;
+            if (cTex) {
+              cTex.offset.set(
+                (t * 0.085 + phase * 0.09) % 1,
+                (t * 0.052 + Math.sin(t * 0.85 + phase) * 0.025) % 1
+              );
+            }
+            if ('emissiveIntensity' in std) {
+              std.emissiveIntensity = 0.16 + 0.06 * Math.sin(t * 2.3 + phase);
+            }
+          } else if (applied === 'lava') {
+            const cTex = m.userData.surfaceColorTex as THREE.Texture | undefined;
+            const eTex = m.userData.surfaceEmissiveTex as THREE.Texture | undefined;
+            const ox = (t * 0.024 + phase * 0.05) % 1;
+            const oy = (t * 0.016 + Math.sin(t * 0.55 + phase) * 0.012) % 1;
+            if (cTex) cTex.offset.set(ox, oy);
+            if (eTex) eTex.offset.set(ox, oy);
+            if ('emissiveIntensity' in std) {
+              std.emissiveIntensity = 1.25 + 0.4 * Math.sin(t * 2.4 + phase);
+            }
+          }
+        });
+      });
+    }
+  }
+
+  private getSurfaceRepeat(o: SceneObject): [number, number] {
+    const repX = Math.max(1, Math.abs(o.d.x || 1) / 2.4);
+    const repY = Math.max(1, Math.abs(o.d.y || o.d.z || 1) / 2.4);
+    return [repX, repY];
+  }
+
+  private syncSurfaceTextureRepeat(o: SceneObject): void {
+    const [repX, repY] = this.getSurfaceRepeat(o);
+    o.inner.traverse((c) => {
+      const me = c as THREE.Mesh;
+      if (!me.isMesh) return;
+      const mats = Array.isArray(me.material) ? me.material : [me.material];
+      mats.forEach((m) => {
+        if (!m?.userData) return;
+        const cTex = m.userData.surfaceColorTex as THREE.Texture | undefined;
+        const eTex = m.userData.surfaceEmissiveTex as THREE.Texture | undefined;
+        if (cTex) cTex.repeat.set(repX, repY);
+        if (eTex) eTex.repeat.set(repX, repY);
+      });
+    });
+  }
+
+  private clearMaterialSurfaceTextures(m: THREE.Material): boolean {
+    if (!m.userData) return false;
+    const hadSurface = !!m.userData.surfaceEffectApplied;
+    const std = m as THREE.MeshStandardMaterial;
+    const cTex = m.userData.surfaceColorTex as THREE.Texture | undefined;
+    const eTex = m.userData.surfaceEmissiveTex as THREE.Texture | undefined;
+    if (cTex) {
+      if (std.map === cTex) std.map = null;
+      cTex.dispose();
+      delete m.userData.surfaceColorTex;
+    }
+    if (eTex) {
+      if (std.emissiveMap === eTex) std.emissiveMap = null;
+      eTex.dispose();
+      delete m.userData.surfaceEmissiveTex;
+    }
+    delete m.userData.surfaceEffectApplied;
+    return hadSurface;
+  }
+
+  private clearMaterialPbrTextures(m: THREE.Material): boolean {
+    if (!m.userData) return false;
+    const pbrMap = m.userData.pbrTextures as
+      | Record<string, THREE.Texture | undefined>
+      | undefined;
+    const hadAny = !!pbrMap || !!m.userData.pbrAppliedKey;
+    if (pbrMap) {
+      const std = m as THREE.MeshStandardMaterial;
+      (['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'] as const).forEach(
+        (key) => {
+          const tx = pbrMap[key];
+          if (tx) {
+            if (std[key] === tx) std[key] = null;
+            tx.dispose();
+          }
+        }
+      );
+      delete m.userData.pbrTextures;
+    }
+    delete m.userData.pbrAppliedKey;
+    return hadAny;
+  }
+
+  private ensureMeshHasUvAndNormalsForPbr(mesh: THREE.Mesh): void {
+    const geo = mesh.geometry;
+    if (!geo?.attributes?.position) return;
+    if (!geo.attributes.normal) {
+      geo.computeVertexNormals();
+    }
+    if (!geo.attributes.uv) {
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox;
+      if (!bb) return;
+      const min = bb.min;
+      const size = bb.getSize(new THREE.Vector3());
+      const sx = Math.max(size.x, 1e-4);
+      const sy = Math.max(size.y, 1e-4);
+      const sz = Math.max(size.z, 1e-4);
+      const pos = geo.attributes.position;
+      const norm = geo.attributes.normal;
+      const uvArr = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        const ux = (pos.getX(i) - min.x) / sx;
+        const uy = (pos.getY(i) - min.y) / sy;
+        const uz = (pos.getZ(i) - min.z) / sz;
+        const nx = norm ? Math.abs(norm.getX(i)) : 0;
+        const ny = norm ? Math.abs(norm.getY(i)) : 0;
+        const nz = norm ? Math.abs(norm.getZ(i)) : 1;
+        if (nx >= ny && nx >= nz) {
+          uvArr[i * 2] = 1 - uz;
+          uvArr[i * 2 + 1] = uy;
+        } else if (ny >= nx && ny >= nz) {
+          uvArr[i * 2] = ux;
+          uvArr[i * 2 + 1] = 1 - uz;
+        } else {
+          uvArr[i * 2] = ux;
+          uvArr[i * 2 + 1] = uy;
+        }
+      }
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+    }
+  }
+
+  private makePbrTextureFromSource(
+    source: HTMLCanvasElement | HTMLImageElement,
+    repeat: number,
+    isColor: boolean,
+    isAo = false
+  ): THREE.Texture {
+    const tex =
+      source instanceof HTMLCanvasElement
+        ? new THREE.CanvasTexture(source)
+        : new THREE.Texture(source);
+    tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeat, repeat);
+    tex.anisotropy = 4;
+    if (isAo) tex.channel = 0;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   public paint(o: SceneObject, col = false): void {
-    const opacity = clamp(o.opacity ?? 1, 0.05, 1);
+    if (o.npc?.enabled || o.resourceNode?.enabled) {
+      const baseOpacity = clamp(o.opacity ?? 1, 0.05, 1);
+      const isTransparent = baseOpacity < 0.999;
+      o.inner.traverse((c) => {
+        const me = c as THREE.Mesh;
+        if (!me.isMesh) return;
+        const mats = Array.isArray(me.material) ? me.material : [me.material];
+        mats.forEach((m) => {
+          if (!m) return;
+          const std = m as THREE.MeshStandardMaterial;
+          if ('wireframe' in std) std.wireframe = o.wf;
+          m.transparent = isTransparent;
+          m.opacity = baseOpacity;
+          m.depthWrite = !isTransparent;
+          m.needsUpdate = true;
+        });
+      });
+      this.needsRender = true;
+      return;
+    }
+    const baseOpacity = clamp(o.opacity ?? 1, 0.05, 1);
+    const isSensor = !!(o.isTriggerZone || o.g?.isTriggerZone);
+    const opacity =
+      isSensor && !this.playModeState.active
+        ? Math.min(baseOpacity, 0.28)
+        : baseOpacity;
     const shininess = clamp(o.shininess ?? 40, 0, 100);
     const gloss = shininess / 100;
     const specHex = o.specularColor || '#ffffff';
     const isTransparent = opacity < 0.999;
+    const effect: SurfaceEffect =
+      !o.tex &&
+      o.tipo !== 'Punto' &&
+      o.tipo !== 'Segmento' &&
+      this.isAnimatedSurfaceEffect(o.surfaceEffect)
+        ? o.surfaceEffect!
+        : 'none';
+    const pbr =
+      effect === 'none' &&
+      o.tipo !== 'Punto' &&
+      o.tipo !== 'Segmento' &&
+      hasActivePbrConfig(o.pbr)
+        ? o.pbr!
+        : null;
+    const presetDef = pbr ? getPbrPresetDef(pbr.preset) : null;
+    const pbrRepeat = pbr
+      ? clamp(pbr.repeat ?? presetDef?.repeat ?? 1, 0.1, 20)
+      : 1;
+    const imgReadyFlags = pbr
+      ? (['albedoMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'] as const).map(
+          (slot) => {
+            const id = pbr[slot];
+            const entry = id ? this.imgLib[id] : null;
+            return id
+              ? `${id}:${entry && entry.el.complete && entry.el.naturalWidth ? entry.w : 0}`
+              : '';
+          }
+        )
+      : null;
+    const pbrKey = pbr
+      ? JSON.stringify([pbr.preset || null, !!o.tex, imgReadyFlags])
+      : '';
+    const [repX, repY] = this.getSurfaceRepeat(o);
 
     o.inner.traverse((c) => {
       const me = c as THREE.Mesh;
       if (me.isMesh) {
+        if (
+          pbr &&
+          (pbr.preset ||
+            pbr.albedoMap ||
+            pbr.normalMap ||
+            pbr.roughnessMap ||
+            pbr.metalnessMap ||
+            pbr.aoMap)
+        ) {
+          this.ensureMeshHasUvAndNormalsForPbr(me);
+        }
         const mats = Array.isArray(me.material) ? me.material : [me.material];
         mats.forEach((m) => {
           if (!m) return;
@@ -4889,7 +14257,6 @@ export class SceneEngine {
             m.userData.baseTransparent = !!m.transparent;
           }
           const std = m as THREE.MeshStandardMaterial;
-          if (col && std.color) std.color.set(o.tx ? '#ffffff' : o.co);
           if ('wireframe' in std) std.wireframe = o.wf;
 
           const nextTransparent = isTransparent || !!m.userData.baseTransparent;
@@ -4900,14 +14267,239 @@ export class SceneEngine {
           m.opacity = opacity;
           m.depthWrite = !isTransparent;
 
+          if (effect === 'water') {
+            this.clearMaterialPbrTextures(m);
+            if (m.userData.surfaceEffectApplied !== 'water') {
+              this.clearMaterialSurfaceTextures(m);
+              const wTex = new THREE.CanvasTexture(getWaterSurfaceCanvas());
+              wTex.colorSpace = THREE.SRGBColorSpace;
+              wTex.wrapS = THREE.RepeatWrapping;
+              wTex.wrapT = THREE.RepeatWrapping;
+              wTex.repeat.set(repX, repY);
+              wTex.anisotropy = 4;
+              std.map = wTex;
+              std.emissiveMap = null;
+              m.userData.surfaceColorTex = wTex;
+              m.userData.surfaceEffectApplied = 'water';
+              m.needsUpdate = true;
+            } else {
+              const wTex = m.userData.surfaceColorTex as THREE.Texture | undefined;
+              if (wTex) wTex.repeat.set(repX, repY);
+            }
+            if (std.color) std.color.set(o.co || '#0ea5e9');
+            if ('emissive' in std && std.emissive) {
+              std.emissive.set(o.co || '#0ea5e9');
+              std.emissiveIntensity = 0.16;
+            }
+          } else if (effect === 'lava') {
+            this.clearMaterialPbrTextures(m);
+            if (m.userData.surfaceEffectApplied !== 'lava') {
+              this.clearMaterialSurfaceTextures(m);
+              const { colorCanvas, emissiveCanvas } = getLavaSurfaceCanvases();
+              const lColTex = new THREE.CanvasTexture(colorCanvas);
+              lColTex.colorSpace = THREE.SRGBColorSpace;
+              lColTex.wrapS = THREE.RepeatWrapping;
+              lColTex.wrapT = THREE.RepeatWrapping;
+              lColTex.repeat.set(repX, repY);
+              lColTex.anisotropy = 4;
+
+              const lEmTex = new THREE.CanvasTexture(emissiveCanvas);
+              lEmTex.colorSpace = THREE.SRGBColorSpace;
+              lEmTex.wrapS = THREE.RepeatWrapping;
+              lEmTex.wrapT = THREE.RepeatWrapping;
+              lEmTex.repeat.set(repX, repY);
+              lEmTex.anisotropy = 4;
+
+              std.map = lColTex;
+              std.emissiveMap = lEmTex;
+              m.userData.surfaceColorTex = lColTex;
+              m.userData.surfaceEmissiveTex = lEmTex;
+              m.userData.surfaceEffectApplied = 'lava';
+              m.needsUpdate = true;
+            } else {
+              const cTex = m.userData.surfaceColorTex as THREE.Texture | undefined;
+              const eTex = m.userData.surfaceEmissiveTex as THREE.Texture | undefined;
+              if (cTex) cTex.repeat.set(repX, repY);
+              if (eTex) eTex.repeat.set(repX, repY);
+            }
+            if (std.color) std.color.set('#ffffff');
+            if ('emissive' in std && std.emissive) {
+              std.emissive.set(o.co || '#ea580c');
+              std.emissiveIntensity = 1.35;
+            }
+          } else {
+            const clearedSurface = this.clearMaterialSurfaceTextures(m);
+            if (clearedSurface) {
+              if ('emissive' in std && std.emissive) {
+                std.emissive.set('#000000');
+                std.emissiveIntensity = 1;
+              }
+              m.needsUpdate = true;
+            }
+
+            let clearedPbr = false;
+            if (pbr) {
+              if (m.userData.pbrAppliedKey !== pbrKey) {
+                this.clearMaterialPbrTextures(m);
+                const proc = pbr.preset ? getProceduralPbrCanvases(pbr.preset) : null;
+                const created: Record<string, THREE.Texture> = {};
+
+                const resolveImg = (id?: string | null) => {
+                  if (!id) return null;
+                  const entry = this.imgLib[id];
+                  return entry && entry.el.complete && entry.el.naturalWidth > 0
+                    ? entry.el
+                    : null;
+                };
+
+                if (!o.tex) {
+                  const customAlbedo = resolveImg(pbr.albedoMap);
+                  if (customAlbedo) {
+                    const tx = this.makePbrTextureFromSource(customAlbedo, pbrRepeat, true);
+                    std.map = tx;
+                    created.map = tx;
+                  } else if (proc?.albedoCanvas) {
+                    const tx = this.makePbrTextureFromSource(
+                      proc.albedoCanvas,
+                      pbrRepeat,
+                      true
+                    );
+                    std.map = tx;
+                    created.map = tx;
+                  }
+                }
+
+                const customNormal = resolveImg(pbr.normalMap);
+                if (customNormal) {
+                  const tx = this.makePbrTextureFromSource(customNormal, pbrRepeat, false);
+                  std.normalMap = tx;
+                  created.normalMap = tx;
+                } else if (proc?.normalCanvas) {
+                  const tx = this.makePbrTextureFromSource(
+                    proc.normalCanvas,
+                    pbrRepeat,
+                    false
+                  );
+                  std.normalMap = tx;
+                  created.normalMap = tx;
+                }
+
+                const customRough = resolveImg(pbr.roughnessMap);
+                if (customRough) {
+                  const tx = this.makePbrTextureFromSource(customRough, pbrRepeat, false);
+                  std.roughnessMap = tx;
+                  created.roughnessMap = tx;
+                } else if (proc?.roughnessCanvas) {
+                  const tx = this.makePbrTextureFromSource(
+                    proc.roughnessCanvas,
+                    pbrRepeat,
+                    false
+                  );
+                  std.roughnessMap = tx;
+                  created.roughnessMap = tx;
+                }
+
+                const customMetal = resolveImg(pbr.metalnessMap);
+                if (customMetal) {
+                  const tx = this.makePbrTextureFromSource(customMetal, pbrRepeat, false);
+                  std.metalnessMap = tx;
+                  created.metalnessMap = tx;
+                }
+
+                const customAo = resolveImg(pbr.aoMap);
+                if (customAo) {
+                  const tx = this.makePbrTextureFromSource(customAo, pbrRepeat, false, true);
+                  std.aoMap = tx;
+                  created.aoMap = tx;
+                } else if (proc?.aoCanvas) {
+                  const tx = this.makePbrTextureFromSource(
+                    proc.aoCanvas,
+                    pbrRepeat,
+                    false,
+                    true
+                  );
+                  std.aoMap = tx;
+                  created.aoMap = tx;
+                }
+
+                m.userData.pbrTextures = created;
+                m.userData.pbrAppliedKey = pbrKey;
+                m.needsUpdate = true;
+              } else if (m.userData.pbrTextures) {
+                const pbrMap = m.userData.pbrTextures as Record<
+                  string,
+                  THREE.Texture | undefined
+                >;
+                Object.values(pbrMap).forEach((tx) => {
+                  if (tx) tx.repeat.set(pbrRepeat, pbrRepeat);
+                });
+              }
+            } else {
+              clearedPbr = this.clearMaterialPbrTextures(m);
+              if (clearedPbr) m.needsUpdate = true;
+            }
+
+            if ((col || clearedSurface || clearedPbr) && std.color) {
+              std.color.set(o.tx ? '#ffffff' : o.co);
+            }
+          }
+
           if ('roughness' in std) {
-            std.roughness = clamp(1 - gloss * 0.94, 0.05, 1);
-            std.envMapIntensity = 0.2 + gloss * 1.45;
-            if ('specularColor' in std) {
-              const phys = std as THREE.MeshPhysicalMaterial;
-              phys.specularColor.set(specHex);
-              phys.specularIntensity = 0.15 + gloss * 0.85;
-              phys.ior = 1.35 + gloss * 0.95;
+            if (pbr && effect === 'none') {
+              const baseRough =
+                typeof pbr.roughness === 'number'
+                  ? clamp(pbr.roughness, 0.04, 1)
+                  : pbr.roughnessMap
+                  ? 1
+                  : clamp(presetDef?.roughness ?? 1 - gloss * 0.94, 0.04, 1);
+              const metalVal = clamp(
+                pbr.metalness ?? (pbr.metalnessMap ? 1 : presetDef?.metalness ?? 0),
+                0,
+                1
+              );
+              const normScale = clamp(
+                pbr.normalScale ?? presetDef?.normalScale ?? 1,
+                0,
+                3
+              );
+              std.roughness = baseRough;
+              std.metalness = metalVal;
+              if (std.normalScale) std.normalScale.set(normScale, normScale);
+              std.aoMapIntensity = 0.85;
+              std.envMapIntensity = 0.45 + (1 - baseRough) * 0.95 + metalVal * 0.7;
+
+              if ('specularColor' in std) {
+                const phys = std as THREE.MeshPhysicalMaterial;
+                phys.specularColor.set(specHex);
+                phys.specularIntensity =
+                  pbr.preset === 'skin' ? 0.55 : 0.2 + (1 - baseRough) * 0.75;
+                phys.ior = pbr.preset === 'skin' ? 1.4 : 1.35 + (1 - baseRough) * 0.85;
+                phys.sheen = clamp(pbr.sheen ?? presetDef?.sheen ?? 0, 0, 1);
+                phys.sheenRoughness = pbr.preset === 'skin' ? 0.65 : 0.85;
+                if (phys.sheenColor) {
+                  phys.sheenColor.set(
+                    pbr.sheenColor || presetDef?.sheenColor || '#ffffff'
+                  );
+                }
+                phys.clearcoat = clamp(
+                  pbr.clearcoat ?? presetDef?.clearcoat ?? 0,
+                  0,
+                  1
+                );
+                phys.clearcoatRoughness = pbr.preset === 'skin' ? 0.52 : 0.22;
+              }
+            } else {
+              std.roughness = clamp(1 - gloss * 0.94, 0.05, 1);
+              std.metalness = 0;
+              std.envMapIntensity = 0.2 + gloss * 1.45;
+              if ('specularColor' in std) {
+                const phys = std as THREE.MeshPhysicalMaterial;
+                phys.specularColor.set(specHex);
+                phys.specularIntensity = 0.15 + gloss * 0.85;
+                phys.ior = 1.35 + gloss * 0.95;
+                phys.sheen = 0;
+                phys.clearcoat = 0;
+              }
             }
           } else if ('shininess' in (m as THREE.MeshPhongMaterial)) {
             const phong = m as THREE.MeshPhongMaterial;
@@ -4956,13 +14548,18 @@ export class SceneEngine {
       const old = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       old.forEach((x) => {
         if (!x) return;
+        this.clearMaterialSurfaceTextures(x);
+        this.clearMaterialPbrTextures(x);
         const std = x as THREE.MeshStandardMaterial;
         if (std.map) std.map.dispose();
+        if (std.emissiveMap) std.emissiveMap.dispose();
         x.dispose();
       });
       mesh.material = matForShape(t);
     });
     o.tx = '';
+    const planes = this.getActiveSectionCutPlanes();
+    if (planes.length > 0) this.applySectionCutToObject(o, planes);
   }
 
   private clearPolyEdgeOverlay(root: THREE.Object3D): void {
@@ -5024,6 +14621,8 @@ export class SceneEngine {
       asMesh.geometry = newGeo;
       this.swapMat(o, targetTipo);
       if (edgeGeo) this.attachPolyEdgeOverlay(asMesh, edgeGeo);
+      const planes = this.getActiveSectionCutPlanes();
+      if (planes.length > 0) this.applySectionCutToObject(o, planes);
       return;
     }
 
@@ -5047,6 +14646,8 @@ export class SceneEngine {
     o.h.add(nextMesh);
     if (edgeGeo) this.attachPolyEdgeOverlay(nextMesh, edgeGeo);
     o.tx = '';
+    const planes = this.getActiveSectionCutPlanes();
+    if (planes.length > 0) this.applySectionCutToObject(o, planes);
   }
 
   private getInnerMeshes(o: SceneObject): THREE.Mesh[] {
@@ -5276,6 +14877,27 @@ export class SceneEngine {
     g?: SceneGroup | null,
     opts?: { expandNotes?: boolean }
   ): void {
+    if (
+      this.placingNpcWaypointUid !== null &&
+      (!o || this.uidOf(o) !== this.placingNpcWaypointUid)
+    ) {
+      this.placingNpcWaypointUid = null;
+      this.hideSnapMarker();
+      this.callbacks.onPlacementTagChange({ visible: false, x: 0, y: 0, text: '' });
+    }
+    if (
+      this.motionPreviewUid !== null &&
+      (!o || this.uidOf(o) !== this.motionPreviewUid)
+    ) {
+      this.stopObjMotionPreview();
+    }
+    if (
+      this.motionPreviewGroupId !== null &&
+      (!g || g.id !== this.motionPreviewGroupId) &&
+      (!o || o.g?.id !== this.motionPreviewGroupId)
+    ) {
+      this.stopGroupMotionPreview();
+    }
     if (this.meshEdit && o !== this.meshEdit.o) {
       this.exitMeshEditMode(true);
     }
@@ -5327,9 +14949,16 @@ export class SceneEngine {
         this.scheduleCommit();
       }
     }
+    if (
+      this.npcPreviewUid !== null &&
+      (!o || this.uidOf(o) !== this.npcPreviewUid)
+    ) {
+      this.stopNpcPreview(false);
+    }
     if (opts?.expandNotes && (o || g)) {
       this.callbacks.onUserSelection?.();
     }
+    this.refreshNpcPathGuide();
     this.needsRender = true;
     this.emitMeasureLabels();
     this.emitState();
@@ -5668,6 +15297,46 @@ export class SceneEngine {
   }
 
   public dupObj(o: SceneObject, dx: number): SceneObject {
+    const newId = this.nextObjectId();
+    if (o.npc?.enabled) {
+      const clonedNpc = cloneNpcConfig(o.npc, { freshTriggerIds: true })!;
+      if (dx !== 0 && clonedNpc.waypoints.length) {
+        clonedNpc.waypoints = clonedNpc.waypoints.map((w) => ({
+          ...w,
+          x: +(w.x + dx).toFixed(4),
+        }));
+      }
+      const rig = this.buildNpcRigGroup(clonedNpc);
+      const dup = this.mk('Cubo', rig.root, { ...o.base }, {
+        id: newId,
+        nombre: `${o.nombre} (copia)`,
+        p: { ...o.p, x: +(o.p.x + dx).toFixed(4) },
+        d: { ...o.d },
+        gi: o.gi,
+        inc: o.inc,
+        roll: o.roll || 0,
+        co: clonedNpc.primaryColor,
+        wf: o.wf,
+        opacity: o.opacity ?? 1,
+        castShadow: !!o.castShadow,
+        col: false,
+        isTriggerZone: !!o.isTriggerZone,
+        triggers: cloneObjectTriggers(o.triggers, {
+          freshIds: true,
+          remapTargetFromId: o.id,
+          remapTargetToId: newId,
+        }),
+        npc: clonedNpc,
+      });
+      this.npcRigs.set(dup, rig);
+      this.npcRigKeys.set(
+        dup,
+        JSON.stringify([clonedNpc.preset, clonedNpc.primaryColor, clonedNpc.secondaryColor])
+      );
+      this.syncObjectShadowFlags(dup);
+      this.ap(dup);
+      return dup;
+    }
     const i = o.inner.clone(true);
     i.traverse((c) => {
       const me = c as THREE.Mesh;
@@ -5675,12 +15344,52 @@ export class SceneEngine {
         if (o.tipo === 'Malla' || o.tipo === 'Extruido') {
           me.geometry = me.geometry.clone();
         }
-        me.material = Array.isArray(me.material)
+        const clonedMats = Array.isArray(me.material)
           ? me.material.map((x) => x.clone())
-          : me.material.clone();
+          : [me.material.clone()];
+        clonedMats.forEach((m) => {
+          if (m?.userData) {
+            const std = m as THREE.MeshStandardMaterial;
+            if (m.userData.surfaceColorTex && std.map === m.userData.surfaceColorTex) {
+              std.map = null;
+            }
+            if (
+              m.userData.surfaceEmissiveTex &&
+              std.emissiveMap === m.userData.surfaceEmissiveTex
+            ) {
+              std.emissiveMap = null;
+            }
+            delete m.userData.surfaceColorTex;
+            delete m.userData.surfaceEmissiveTex;
+            delete m.userData.surfaceEffectApplied;
+            if (m.userData.pbrTextures) {
+              const pbrMap = m.userData.pbrTextures as Record<
+                string,
+                THREE.Texture | undefined
+              >;
+              (['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap'] as const).forEach(
+                (key) => {
+                  if (pbrMap[key] && (std as unknown as Record<string, unknown>)[key] === pbrMap[key]) {
+                    (std as unknown as Record<string, unknown>)[key] = null;
+                  }
+                }
+              );
+              delete m.userData.pbrTextures;
+              delete m.userData.pbrAppliedKey;
+            }
+          }
+        });
+        me.material = Array.isArray(me.material) ? clonedMats : clonedMats[0];
       }
     });
-    return this.mk(o.tipo, i, { ...o.base }, {
+    const clonedMot = cloneObjectMotionConfig(o.motion);
+    if (clonedMot?.keyframes && dx !== 0) {
+      clonedMot.keyframes.forEach((kf) => {
+        kf.p.x = +(kf.p.x + dx).toFixed(4);
+      });
+    }
+    const dup = this.mk(o.tipo, i, { ...o.base }, {
+      id: newId,
       nombre: `${o.nombre} (copia)`,
       p: { ...o.p, x: o.p.x + dx },
       d: { ...o.d },
@@ -5692,10 +15401,28 @@ export class SceneEngine {
       opacity: o.opacity ?? 1,
       shininess: o.shininess ?? 40,
       specularColor: o.specularColor || '#ffffff',
+      surfaceEffect: o.surfaceEffect || 'none',
+      pbr: clonePbrConfig(o.pbr),
       showDims: !!o.showDims,
       castShadow: !!o.castShadow,
       showSunRay: !!o.showSunRay,
+      hidden: !!o.hidden,
       col: o.col,
+      dyn: !!o.dyn,
+      climbable: !!o.climbable,
+      hazard: !!o.hazard,
+      mass: o.mass ?? 1,
+      bounce: o.bounce ?? (o.tipo === 'Esfera' ? 0.45 : 0.15),
+      isTriggerZone: !!o.isTriggerZone,
+      triggers: cloneObjectTriggers(o.triggers, {
+        freshIds: true,
+        remapTargetFromId: o.id,
+        remapTargetToId: newId,
+      }),
+      motion: clonedMot,
+      collectible: cloneCollectibleConfig(o.collectible),
+      vehicle: cloneVehicleConfig(o.vehicle),
+      resourceNode: cloneResourceNodeConfig(o.resourceNode),
       pts: o.pts ? o.pts.map((a) => [...a] as [number, number]) : null,
       f0: o.f0,
       sg: o.sg,
@@ -5704,6 +15431,13 @@ export class SceneEngine {
       tex: o.tex ? { ...o.tex } : null,
       mesh: o.mesh,
     });
+    if (dup.resourceNode?.enabled) {
+      this.syncObjectResourceRig(dup);
+      this.ap(dup);
+    } else if (this.isAnimatedSurfaceEffect(dup.surfaceEffect) || dup.pbr) {
+      this.paint(dup, true);
+    }
+    return dup;
   }
 
   public duplicateSelectedObject(): void {
@@ -5713,9 +15447,17 @@ export class SceneEngine {
     this.resetMarcTransient();
     this.marcVis();
     if (this.marqueeMode) this.marqueeMode = false;
-    this.elegir(this.dupObj(this.sel, dx));
+    const copied = this.dupObj(this.sel, dx);
+    this.elegir(copied);
     this.refreshLightingAndSunRays();
     this.scheduleCommit();
+    const trigCount = (copied.triggers?.length ?? 0) + (copied.npc?.triggers?.length ?? 0);
+    if (trigCount > 0) {
+      this.callbacks.onToast(
+        'success',
+        `Se copió «${copied.nombre}» con ${trigCount} disparador${trigCount === 1 ? '' : 'es'}.`
+      );
+    }
   }
 
   public duplicateActive(): void {
@@ -5746,12 +15488,23 @@ export class SceneEngine {
     });
     mapa.forEach((l, g) => {
       if (l.length >= 2) {
+        const clonedMot = cloneObjectMotionConfig(g.motion);
+        if (clonedMot?.keyframes) {
+          clonedMot.keyframes.forEach((kf) => {
+            kf.p.x = +(kf.p.x + dx).toFixed(4);
+          });
+        }
         const ng: SceneGroup = {
           id: ++this.gcnt,
           nombre: `${g.nombre} (copia)`,
           lk: false,
           gi: g.gi ?? 0,
           inc: g.inc ?? 0,
+          ...(g.isTriggerZone ? { isTriggerZone: true } : {}),
+          ...(g.triggers?.length ? { triggers: cloneObjectTriggers(g.triggers, true) } : {}),
+          ...(clonedMot ? { motion: clonedMot } : {}),
+          ...(g.collectible ? { collectible: cloneCollectibleConfig(g.collectible) } : {}),
+          ...(g.vehicle ? { vehicle: cloneVehicleConfig(g.vehicle) } : {}),
         };
         this.grupos.push(ng);
         l.forEach((o) => (o.g = ng));
@@ -5774,12 +15527,27 @@ export class SceneEngine {
   public dupG(): void {
     if (!this.selG) return;
     const dx = this.workspaceMode === '2d' ? 0.02 : 0.5;
+    const clonedMot = cloneObjectMotionConfig(this.selG.motion);
+    if (clonedMot?.keyframes) {
+      clonedMot.keyframes.forEach((kf) => {
+        kf.p.x = +(kf.p.x + dx).toFixed(4);
+      });
+    }
     const g: SceneGroup = {
       id: ++this.gcnt,
       nombre: `${this.selG.nombre} (copia)`,
       lk: false,
       gi: this.selG.gi ?? 0,
       inc: this.selG.inc ?? 0,
+      ...(this.selG.isTriggerZone ? { isTriggerZone: true } : {}),
+      ...(this.selG.triggers?.length
+        ? { triggers: cloneObjectTriggers(this.selG.triggers, true) }
+        : {}),
+      ...(clonedMot ? { motion: clonedMot } : {}),
+      ...(this.selG.collectible
+        ? { collectible: cloneCollectibleConfig(this.selG.collectible) }
+        : {}),
+      ...(this.selG.vehicle ? { vehicle: cloneVehicleConfig(this.selG.vehicle) } : {}),
     };
     this.grupos.push(g);
     this.miembros(this.selG).forEach((o) => {
@@ -5792,16 +15560,25 @@ export class SceneEngine {
     this.dirty = true;
     this.elegir(null, g);
     this.scheduleCommit();
+    const grpTrigCount = g.triggers?.length ?? 0;
+    if (grpTrigCount > 0) {
+      this.callbacks.onToast(
+        'success',
+        `Se copió «${g.nombre}» con ${grpTrigCount} disparador${grpTrigCount === 1 ? '' : 'es'}.`
+      );
+    }
   }
 
   public deleteActive(): void {
     if (this.meshEdit) {
       if (this.meshEdit.subMode === 'vertex') {
         this.dissolveMeshEditVertices();
+      } else if (this.meshEdit.subMode === 'face') {
+        this.deleteSelectedMeshEditFaces();
       } else {
         this.callbacks.onToast(
           'info',
-          'Cambiá a modo Vértices (1) para quitar nodos, o presioná Esc para salir de edición.'
+          'Cambiá a Vértices (1) para quitar nodos o a Caras (3) para borrar caras.'
         );
       }
       return;
@@ -5936,6 +15713,7 @@ export class SceneEngine {
     if (!this.sel || this.bl(this.sel) || !Number.isFinite(val)) return;
     this.sel.p[axis] = val;
     this.ap(this.sel);
+    this.refreshNpcPathGuide();
     this.scheduleCommit();
     this.emitState();
   }
@@ -5982,6 +15760,7 @@ export class SceneEngine {
     if (!this.sel || this.bl(this.sel) || !Number.isFinite(val)) return;
     this.sel[field] = val;
     this.ap(this.sel);
+    this.refreshNpcPathGuide();
     this.scheduleCommit();
     this.emitState();
   }
@@ -6008,6 +15787,9 @@ export class SceneEngine {
     opacity?: number;
     shininess?: number;
     specularColor?: string;
+    surfaceEffect?: SurfaceEffect;
+    co?: string;
+    col?: boolean;
   }): void {
     if (!this.sel) return;
     if (patch.opacity !== undefined && Number.isFinite(patch.opacity)) {
@@ -6015,11 +15797,192 @@ export class SceneEngine {
     }
     if (patch.shininess !== undefined && Number.isFinite(patch.shininess)) {
       this.sel.shininess = clamp(patch.shininess, 0, 100);
+      if (this.sel.pbr) {
+        this.sel.pbr = {
+          ...this.sel.pbr,
+          roughness: clamp(1 - (this.sel.shininess / 100) * 0.94, 0.04, 1),
+        };
+      }
     }
     if (patch.specularColor !== undefined && patch.specularColor) {
       this.sel.specularColor = patch.specularColor;
     }
-    this.paint(this.sel, false);
+    if (patch.co !== undefined && patch.co) {
+      this.sel.co = patch.co;
+      if (this.sel.pbr?.preset === 'skin') {
+        this.sel.pbr = { ...this.sel.pbr, skinTone: patch.co };
+      }
+    }
+    if (patch.col !== undefined) {
+      this.sel.col = !!patch.col;
+    }
+    if (patch.surfaceEffect !== undefined) {
+      this.sel.surfaceEffect = patch.surfaceEffect;
+      if (this.isAnimatedSurfaceEffect(patch.surfaceEffect)) {
+        this.sel.tex = null;
+        this.sel.pbr = null;
+        if (this.sel.tx) this.quitarTex(this.sel);
+        if (patch.surfaceEffect === 'water' || patch.surfaceEffect === 'lava') {
+          if (patch.col === undefined) this.sel.col = false;
+          this.sel.dyn = false;
+          this.sel.climbable = false;
+        }
+      }
+    }
+    this.paint(this.sel, patch.co !== undefined);
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public applyPbrPreset(preset: PbrPresetId | null, skinTone?: string): void {
+    const o = this.sel;
+    if (!o || o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+    if (!preset) {
+      this.clearSelectedPbr();
+      return;
+    }
+    const def = getPbrPresetDef(preset);
+    if (!def) return;
+    o.surfaceEffect = 'none';
+    if (o.tex) {
+      o.tex = null;
+      if (o.tx) this.quitarTex(o);
+    }
+    const nextColor =
+      preset === 'skin'
+        ? skinTone || o.pbr?.skinTone || def.defaultColor
+        : preset === 'wood' || preset === 'metal' || preset === 'stone'
+        ? def.defaultColor
+        : o.co || def.defaultColor;
+    o.co = nextColor;
+    o.shininess = Math.round((1 - def.roughness) * 100);
+    o.pbr = {
+      ...(o.pbr || {}),
+      preset: def.id,
+      metalness: def.metalness,
+      roughness: def.roughness,
+      normalScale: def.normalScale,
+      repeat: o.pbr?.repeat ?? def.repeat,
+      sheen: def.sheen ?? 0,
+      ...(def.sheenColor ? { sheenColor: def.sheenColor } : {}),
+      clearcoat: def.clearcoat ?? 0,
+      ...(preset === 'skin' ? { skinTone: nextColor } : {}),
+    };
+    this.paint(o, true);
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public updateSelectedPbr(patch: Partial<PbrMaterialConfig>): void {
+    const o = this.sel;
+    if (!o || o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+    o.surfaceEffect = 'none';
+    const next: PbrMaterialConfig = {
+      ...(o.pbr || {}),
+      ...patch,
+    };
+    if (patch.roughness !== undefined && Number.isFinite(patch.roughness)) {
+      next.roughness = clamp(patch.roughness, 0.04, 1);
+      o.shininess = Math.round((1 - next.roughness) * 100);
+    }
+    if (patch.metalness !== undefined && Number.isFinite(patch.metalness)) {
+      next.metalness = clamp(patch.metalness, 0, 1);
+    }
+    if (patch.normalScale !== undefined && Number.isFinite(patch.normalScale)) {
+      next.normalScale = clamp(patch.normalScale, 0, 3);
+    }
+    if (patch.repeat !== undefined && Number.isFinite(patch.repeat)) {
+      next.repeat = clamp(patch.repeat, 0.1, 20);
+    }
+    if (patch.sheen !== undefined && Number.isFinite(patch.sheen)) {
+      next.sheen = clamp(patch.sheen, 0, 1);
+    }
+    if (patch.clearcoat !== undefined && Number.isFinite(patch.clearcoat)) {
+      next.clearcoat = clamp(patch.clearcoat, 0, 1);
+    }
+    if (patch.skinTone) {
+      o.co = patch.skinTone;
+    }
+    o.pbr = hasActivePbrConfig(next) ? next : null;
+    this.paint(o, !!patch.skinTone);
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public async uploadSelectedPbrMap(
+    slot: PbrTextureSlot,
+    file: File
+  ): Promise<void> {
+    const o = this.sel;
+    if (!o || o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+    try {
+      const src = await imageFileToResizedDataUrl(file);
+      const id = `i${++this.imgc}`;
+      await this.nuevaImg(id, src, file.name);
+      o.surfaceEffect = 'none';
+      if (slot === 'albedoMap') {
+        if (o.tex) {
+          o.tex = null;
+          if (o.tx) this.quitarTex(o);
+        }
+        o.co = '#ffffff';
+      }
+      o.pbr = {
+        ...(o.pbr || {}),
+        [slot]: id,
+        ...(slot === 'roughnessMap' && o.pbr?.roughness === undefined
+          ? { roughness: 1 }
+          : {}),
+        ...(slot === 'metalnessMap' && o.pbr?.metalness === undefined
+          ? { metalness: 1 }
+          : {}),
+      };
+      this.paint(o, slot === 'albedoMap');
+      this.dirty = true;
+      this.scheduleCommit();
+      this.emitState();
+    } catch {
+      this.callbacks.onToast('error', 'No se pudo cargar ese mapa de textura.');
+    }
+  }
+
+  public setSelectedPbrMapId(slot: PbrTextureSlot, imgId: string | null): void {
+    const o = this.sel;
+    if (!o || o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+    const next: PbrMaterialConfig = {
+      ...(o.pbr || {}),
+      [slot]: imgId || null,
+    };
+    if (slot === 'albedoMap' && imgId) {
+      o.surfaceEffect = 'none';
+      if (o.tex) {
+        o.tex = null;
+        if (o.tx) this.quitarTex(o);
+      }
+      o.co = '#ffffff';
+    }
+    if (slot === 'roughnessMap' && imgId && next.roughness === undefined) {
+      next.roughness = 1;
+    }
+    if (slot === 'metalnessMap' && imgId && next.metalness === undefined) {
+      next.metalness = 1;
+    }
+    o.pbr = hasActivePbrConfig(next) ? next : null;
+    this.paint(o, slot === 'albedoMap');
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public clearSelectedPbr(): void {
+    const o = this.sel;
+    if (!o || !o.pbr) return;
+    o.pbr = null;
+    o.shininess = 40;
+    this.paint(o, true);
     this.dirty = true;
     this.scheduleCommit();
     this.emitState();
@@ -6093,6 +16056,80 @@ export class SceneEngine {
     this.emitState();
   }
 
+  public applySkyPreset(presetId: SkyPresetId): void {
+    const def = getSkyPresetDefinition(presetId);
+    if (presetId === 'estudio') {
+      this.environment = { ...def.config };
+    } else {
+      this.environment = {
+        ...def.config,
+        weatherEffect: this.environment.weatherEffect,
+        weatherIntensity: this.environment.weatherIntensity,
+        weatherWind: this.environment.weatherWind,
+        volumetricFogEnabled: this.environment.volumetricFogEnabled,
+        volumetricFogIntensity: this.environment.volumetricFogIntensity,
+        volumetricFogHeight: this.environment.volumetricFogHeight,
+      };
+    }
+    if (typeof def.suggestedElevationDeg === 'number') {
+      this.sunElevationDeg = clampSunElevation(def.suggestedElevationDeg);
+    }
+    if (typeof def.suggestedAzimuthDeg === 'number') {
+      this.sunAzimuthDeg = clampSunAzimuth(def.suggestedAzimuthDeg);
+    }
+    this.dirty = true;
+    this.refreshLightingAndSunRays();
+    if (this.playModeState.active) {
+      soundEngine.updateAmbience({
+        active: true,
+        paused:
+          this.playModeState.paused ||
+          this.playModeState.gameOver ||
+          this.playModeState.victory,
+        skyPreset: this.environment.preset,
+        submerged: !!this.playModeState.submerged,
+      });
+    }
+    this.emitMeasureLabels();
+    this.scheduleCommit();
+    this.needsRender = true;
+    this.emitState();
+  }
+
+  public setEnvironment(
+    patch: Partial<SceneEnvironmentConfig>,
+    commit = true
+  ): void {
+    const next = normalizeEnvironmentConfig({ ...this.environment, ...patch });
+    this.environment = next;
+    this.dirty = true;
+    this.refreshLightingAndSunRays();
+    if (this.playModeState.active) {
+      soundEngine.updateAmbience({
+        active: true,
+        paused:
+          this.playModeState.paused ||
+          this.playModeState.gameOver ||
+          this.playModeState.victory,
+        skyPreset: this.environment.preset,
+        submerged: !!this.playModeState.submerged,
+      });
+    }
+    if (commit) this.scheduleCommit();
+    else this.planAutoSave();
+    this.needsRender = true;
+    this.emitState();
+  }
+
+  public resetEnvironment(): void {
+    this.environment = {
+      ...DEFAULT_ENVIRONMENT_CONFIG,
+      weatherEffect: 'none',
+      volumetricFogEnabled: false,
+    };
+    this.applySkyPreset('dia');
+  }
+
   public setSelectedSunRay(enabled: boolean): void {
     if (!this.sel || this.sel.tipo === 'Punto') return;
     this.sel.showSunRay = !!enabled;
@@ -6134,6 +16171,3826 @@ export class SceneEngine {
   public setSelectedCollision(col: boolean): void {
     if (!this.sel) return;
     this.sel.col = col;
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setSelectedDynamic(dyn: boolean): void {
+    if (!this.sel) return;
+    if (this.sel.tipo === 'Punto' || this.sel.tipo === 'Segmento') return;
+    this.sel.dyn = dyn;
+    if (dyn) {
+      this.sel.climbable = false;
+      this.sel.col = true;
+      if (typeof this.sel.mass !== 'number' || !Number.isFinite(this.sel.mass)) {
+        this.sel.mass = 1;
+      }
+      if (typeof this.sel.bounce !== 'number' || !Number.isFinite(this.sel.bounce)) {
+        this.sel.bounce = this.sel.tipo === 'Esfera' ? 0.45 : 0.15;
+      }
+    }
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setSelectedClimbable(climbable: boolean): void {
+    if (!this.sel) return;
+    if (this.sel.tipo === 'Punto' || this.sel.tipo === 'Segmento') return;
+    this.sel.climbable = climbable;
+    if (climbable) {
+      this.sel.dyn = false;
+      this.sel.col = true;
+    }
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setSelectedHazard(hazard: boolean): void {
+    if (!this.sel) return;
+    if (this.sel.tipo === 'Punto' || this.sel.tipo === 'Segmento') return;
+    this.sel.hazard = hazard;
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public addTriggerZone(atPos?: Vec3): void {
+    if (this.workspaceMode === '2d') return;
+    this.stopObjMotionPreview();
+    if (!atPos) {
+      if (this.measureMode) this.terminarMedicion();
+      if (this.segmentMode) this.cancelSegmentMode();
+      if (this.noteMode) this.noteMode = false;
+      if (this.marqueeMode) this.setMarqueeMode(false);
+      if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+      if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+      if (this.placingPlayGoal) this.placingPlayGoal = false;
+      if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
+      this.pendingPlacement = { kind: 'trigger_zone', tipo: 'Zona disparador' };
+      this.emitState();
+      return;
+    }
+    const zoneCount = this.objs.filter((o) => o.isTriggerZone).length + 1;
+    const o = this.addPrim('Cubo', {
+      nombre: `Zona disparador ${zoneCount}`,
+      p: {
+        x: Math.round(atPos.x * 1e4) / 1e4,
+        y: Math.round(atPos.y * 1e4) / 1e4,
+        z: Math.round(atPos.z * 1e4) / 1e4,
+      },
+      co: '#06b6d4',
+      col: false,
+      castShadow: false,
+      dyn: false,
+      climbable: false,
+      hazard: false,
+      isTriggerZone: true,
+      triggers: [makeDefaultTriggerRule('message')],
+    });
+    if (!o) return;
+    this.paint(o, true);
+    this.refreshLightingAndSunRays();
+    this.elegir(o);
+    this.dirty = true;
+    this.commit();
+    this.emitState();
+  }
+
+  public addCollectible(kind: CollectibleKind = 'coin', atPos?: Vec3): void {
+    if (this.workspaceMode === '2d') return;
+    this.stopObjMotionPreview();
+
+    if (!atPos) {
+      if (this.measureMode) this.terminarMedicion();
+      if (this.segmentMode) this.cancelSegmentMode();
+      if (this.noteMode) this.noteMode = false;
+      if (this.marqueeMode) this.setMarqueeMode(false);
+      if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+      if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+      if (this.placingPlayGoal) this.placingPlayGoal = false;
+      if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
+      const label =
+        kind === 'key'
+          ? 'Llave'
+          : kind === 'gem'
+          ? 'Gema'
+          : kind === 'custom'
+          ? 'Objeto'
+          : 'Moneda';
+      this.pendingPlacement = {
+        kind: 'collectible',
+        tipo: label,
+        collectibleKind: kind,
+      };
+      this.emitState();
+      return;
+    }
+
+    const basePos = {
+      x: Math.round(atPos.x * 1e4) / 1e4,
+      y: Math.round(atPos.y * 1e4) / 1e4,
+      z: Math.round(atPos.z * 1e4) / 1e4,
+    };
+
+    let o: SceneObject | null = null;
+    if (kind === 'key') {
+      const keyCount =
+        this.objs.filter((x) => x.collectible?.kind === 'key').length + 1;
+      const keyPts: [number, number][] = [
+        [-0.48, -0.26],
+        [-0.36, -0.46],
+        [-0.18, -0.46],
+        [-0.1, -0.14],
+        [0.16, -0.14],
+        [0.16, -0.36],
+        [0.27, -0.36],
+        [0.27, -0.14],
+        [0.37, -0.14],
+        [0.37, -0.46],
+        [0.49, -0.46],
+        [0.49, 0.12],
+        [-0.1, 0.12],
+        [-0.18, 0.46],
+        [-0.36, 0.46],
+        [-0.48, 0.26],
+      ];
+      o = this.addPrim('Extruido', {
+        nombre: `Llave ${keyCount}`,
+        pts: keyPts,
+        sg: 1,
+        d: { x: 0.65, y: 0.34, z: 0.1 },
+        inc: 90,
+        p: {
+          x: basePos.x,
+          y: basePos.y,
+          z: +(basePos.z + 0.45).toFixed(4),
+        },
+        co: '#f59e0b',
+        shininess: 85,
+        pbr: { preset: 'metal', metalness: 0.85, roughness: 0.22 },
+        col: false,
+        castShadow: this.shadowDef,
+        dyn: false,
+        climbable: false,
+        hazard: false,
+        collectible: {
+          kind: 'key',
+          points: 0,
+          keyName: keyCount === 1 ? 'Llave' : `Llave ${keyCount}`,
+          varName: '',
+          varDelta: 1,
+          respawnSec: 0,
+          addToInventory: true,
+        },
+      });
+    } else if (kind === 'gem') {
+      const gemCount =
+        this.objs.filter((x) => x.collectible?.kind === 'gem').length + 1;
+      o = this.addPrim('Pirámide', {
+        nombre: `Gema ${gemCount}`,
+        d: { x: 0.38, y: 0.38, z: 0.52 },
+        p: {
+          x: basePos.x,
+          y: basePos.y,
+          z: +(basePos.z + 0.4).toFixed(4),
+        },
+        co: '#06b6d4',
+        shininess: 92,
+        pbr: { preset: 'plastic', metalness: 0.15, roughness: 0.12, clearcoat: 0.9 },
+        col: false,
+        castShadow: this.shadowDef,
+        dyn: false,
+        climbable: false,
+        hazard: false,
+        collectible: {
+          kind: 'gem',
+          points: 25,
+          keyName: '',
+          varName: '',
+          varDelta: 1,
+          respawnSec: 0,
+          addToInventory: true,
+        },
+      });
+    } else if (kind === 'custom') {
+      const customCount =
+        this.objs.filter((x) => x.collectible?.kind === 'custom').length + 1;
+      o = this.addPrim('Cubo', {
+        nombre: `Objeto ${customCount}`,
+        d: { x: 0.34, y: 0.34, z: 0.34 },
+        gi: 45,
+        inc: 35,
+        p: {
+          x: basePos.x,
+          y: basePos.y,
+          z: +(basePos.z + 0.44).toFixed(4),
+        },
+        co: '#a855f7',
+        shininess: 85,
+        pbr: { preset: 'plastic', metalness: 0.25, roughness: 0.18, clearcoat: 0.8 },
+        col: false,
+        castShadow: this.shadowDef,
+        dyn: false,
+        climbable: false,
+        hazard: false,
+        collectible: {
+          kind: 'custom',
+          points: 10,
+          keyName: '',
+          varName: '',
+          varDelta: 1,
+          respawnSec: 0,
+          addToInventory: true,
+        },
+      });
+    } else {
+      const coinCount =
+        this.objs.filter((x) => x.collectible?.kind === 'coin').length + 1;
+      o = this.addPrim('Cilindro', {
+        nombre: `Moneda ${coinCount}`,
+        d: { x: 0.44, y: 0.44, z: 0.09 },
+        inc: 90,
+        p: {
+          x: basePos.x,
+          y: basePos.y,
+          z: +(basePos.z + 0.45).toFixed(4),
+        },
+        co: '#facc15',
+        shininess: 90,
+        pbr: { preset: 'metal', metalness: 0.88, roughness: 0.2 },
+        col: false,
+        castShadow: this.shadowDef,
+        dyn: false,
+        climbable: false,
+        hazard: false,
+        collectible: {
+          kind: 'coin',
+          points: 10,
+          keyName: '',
+          varName: '',
+          varDelta: 1,
+          respawnSec: 0,
+          addToInventory: false,
+        },
+      });
+    }
+
+    if (!o) return;
+    this.paint(o, true);
+    this.refreshLightingAndSunRays();
+    this.elegir(o);
+    this.dirty = true;
+    this.commit();
+    this.emitState();
+  }
+
+  public setSelectedCollectible(config: ObjectCollectibleConfig | null): void {
+    if (!this.sel) return;
+    this.setObjectCollectibleByUid(this.uidOf(this.sel), config);
+  }
+
+  public setObjectCollectibleByUid(
+    uid: number,
+    config: ObjectCollectibleConfig | null
+  ): void {
+    const o = this.objs.find((x) => this.uidOf(x) === uid);
+    if (!o || o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+    const norm = normalizeCollectibleConfig(config);
+    o.collectible = norm;
+    if (norm) {
+      if (!o.vehicle?.enabled) {
+        o.col = false;
+      }
+      o.dyn = false;
+      o.climbable = false;
+      o.hazard = false;
+    }
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public startPlaceVehicle(kind: VehicleKind): void {
+    if (this.workspaceMode === '2d') return;
+    const spec = VEHICLE_PREFAB_SPECS[kind];
+    if (!spec) return;
+    if (this.measureMode) this.terminarMedicion();
+    if (this.segmentMode) this.cancelSegmentMode();
+    if (this.noteMode) this.noteMode = false;
+    if (this.marqueeMode) this.setMarqueeMode(false);
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
+    if (this.placingNpcWaypointUid !== null) this.placingNpcWaypointUid = null;
+    if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
+    this.pendingPlacement = {
+      kind: 'vehicle',
+      tipo: spec.label,
+      vehicleKind: kind,
+    };
+    this.emitState();
+  }
+
+  public addVehiclePrefab(kind: VehicleKind, atPos?: Vec3): SceneGroup | null {
+    if (this.workspaceMode === '2d') return null;
+    const spec = VEHICLE_PREFAB_SPECS[kind];
+    if (!spec) return null;
+    const base = atPos
+      ? {
+          x: Math.round(atPos.x * 1e4) / 1e4,
+          y: Math.round(atPos.y * 1e4) / 1e4,
+          z: Math.max(0, Math.round(atPos.z * 1e4) / 1e4),
+        }
+      : {
+          x: Math.round((this.dim.x * 0.5) * 1e4) / 1e4,
+          y: Math.round((this.dim.y * 0.5) * 1e4) / 1e4,
+          z: 0,
+        };
+
+    const existingSame = this.grupos.filter(
+      (g) => g.vehicle?.kind === kind
+    ).length;
+    const gName =
+      existingSame === 0 ? spec.label : `${spec.label} ${existingSame + 1}`;
+    const grp: SceneGroup = {
+      id: ++this.gcnt,
+      nombre: gName,
+      lk: false,
+      gi: 0,
+      inc: 0,
+      vehicle: cloneVehicleConfig(spec.defaultConfig),
+    };
+    this.grupos.push(grp);
+
+    const created: SceneObject[] = [];
+    for (const part of spec.parts) {
+      const o = this.addPrim(part.tipo, {
+        nombre: part.nombre,
+        p: {
+          x: Math.round((base.x + part.p.x) * 1e4) / 1e4,
+          y: Math.round((base.y + part.p.y) * 1e4) / 1e4,
+          z: Math.max(0, Math.round((base.z + part.p.z) * 1e4) / 1e4),
+        },
+        d: { ...part.d },
+        gi: part.gi ?? 0,
+        inc: part.inc ?? 0,
+        roll: part.roll ?? 0,
+        co: part.co,
+        shininess: part.shininess ?? 55,
+        opacity: part.opacity ?? 1,
+        pbr:
+          part.metalness !== undefined || part.roughness !== undefined
+            ? {
+                preset: (part.metalness ?? 0) >= 0.4 ? 'metal' : 'plastic',
+                metalness: part.metalness ?? 0.1,
+                roughness: part.roughness ?? 0.5,
+              }
+            : null,
+        col: true,
+        castShadow: this.shadowDef,
+        dyn: false,
+        climbable: false,
+        hazard: false,
+        g: grp,
+      });
+      if (o) {
+        this.paint(o, true);
+        created.push(o);
+      }
+    }
+
+    if (!created.length) {
+      this.grupos = this.grupos.filter((x) => x.id !== grp.id);
+      return null;
+    }
+
+    this.refreshLightingAndSunRays();
+    this.elegir(null, grp);
+    this.dirty = true;
+    this.commit();
+    this.emitState();
+    return grp;
+  }
+
+  public startPlaceNpc(preset: NpcAvatarPreset = 'casual'): void {
+    if (this.workspaceMode === '2d') return;
+    if (this.measureMode) this.terminarMedicion();
+    if (this.segmentMode) this.cancelSegmentMode();
+    if (this.noteMode) this.noteMode = false;
+    if (this.marqueeMode) this.setMarqueeMode(false);
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
+    if (this.placingNpcWaypointUid !== null) this.placingNpcWaypointUid = null;
+    if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
+    this.pendingPlacement = {
+      kind: 'npc',
+      tipo: 'Persona (NPC)',
+      npcPreset: preset,
+    };
+    this.emitState();
+  }
+
+  public addNpcPrefab(
+    preset: NpcAvatarPreset = 'casual',
+    atPos?: Vec3
+  ): SceneObject | null {
+    if (this.workspaceMode === '2d') return null;
+    this.stopObjMotionPreview();
+    this.stopNpcPreview(false);
+
+    const basePos: Vec3 = atPos
+      ? {
+          x: Math.round(atPos.x * 1e4) / 1e4,
+          y: Math.round(atPos.y * 1e4) / 1e4,
+          z: Math.max(0, Math.round(atPos.z * 1e4) / 1e4),
+        }
+      : {
+          x: Math.round(this.dim.x * 0.5 * 1e4) / 1e4,
+          y: Math.round(this.dim.y * 0.5 * 1e4) / 1e4,
+          z: 0,
+        };
+
+    const npcCount = this.objs.filter((x) => !!x.npc?.enabled).length + 1;
+    const npcCfg = makeDefaultNpcConfig(preset, basePos);
+    const rig = this.buildNpcRigGroup(npcCfg);
+    const baseDims: Vec3 = { x: 0.58, y: 0.42, z: 1.55 };
+
+    const o = this.mk('Cubo', rig.root, baseDims, {
+      nombre: `Persona ${npcCount}`,
+      p: { ...basePos },
+      d: { ...baseDims },
+      gi: 0,
+      inc: 0,
+      roll: 0,
+      co: npcCfg.primaryColor,
+      col: false,
+      castShadow: this.shadowDef,
+      dyn: false,
+      climbable: false,
+      hazard: false,
+      npc: npcCfg,
+    });
+    this.npcRigs.set(o, rig);
+    this.npcRigKeys.set(
+      o,
+      JSON.stringify([npcCfg.preset, npcCfg.primaryColor, npcCfg.secondaryColor])
+    );
+    this.syncObjectShadowFlags(o);
+    this.ap(o);
+    this.elegir(o);
+    this.refreshLightingAndSunRays();
+    this.dirty = true;
+    this.commit();
+    this.emitState();
+    this.callbacks.onToast(
+      'success',
+      `Se agregó "${o.nombre}". Editá su caminata y diálogo en el panel derecho o probá con Jugar (E para hablar).`
+    );
+    return o;
+  }
+
+  public startPlaceNpcRole(role: NpcRoleTemplateId): void {
+    if (this.workspaceMode === '2d') return;
+    const meta = NPC_ROLE_TEMPLATES.find((t) => t.id === role) ?? NPC_ROLE_TEMPLATES[0];
+    if (this.measureMode) this.terminarMedicion();
+    if (this.segmentMode) this.cancelSegmentMode();
+    if (this.noteMode) this.noteMode = false;
+    if (this.marqueeMode) this.setMarqueeMode(false);
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
+    if (this.placingNpcWaypointUid !== null) this.placingNpcWaypointUid = null;
+    if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
+    this.pendingPlacement = {
+      kind: 'npc_role',
+      tipo: `NPC ${meta.label}`,
+      npcRole: role,
+      npcPreset: meta.defaultPreset,
+    };
+    this.emitState();
+  }
+
+  public addNpcRolePrefab(
+    role: NpcRoleTemplateId,
+    atPos?: Vec3
+  ): SceneObject | null {
+    if (this.workspaceMode === '2d') return null;
+    this.stopObjMotionPreview();
+    this.stopNpcPreview(false);
+
+    const meta = NPC_ROLE_TEMPLATES.find((t) => t.id === role) ?? NPC_ROLE_TEMPLATES[0];
+    const ux = atPos ? atPos.x : this.dim.x * 0.5;
+    const uy = atPos ? atPos.y : this.dim.y * 0.5;
+    const groundZ = this.sampleTerrainUserZ(ux, uy);
+    const basePos: Vec3 = {
+      x: Math.round(ux * 1e4) / 1e4,
+      y: Math.round(uy * 1e4) / 1e4,
+      z: Math.max(0, Math.round((atPos ? Math.max(atPos.z, groundZ) : groundZ) * 1e4) / 1e4),
+    };
+
+    const sameRoleCount = this.objs.filter((x) => x.npc?.role === meta.roleLabel).length + 1;
+    const npcCfg = buildNpcRoleTemplateConfig(role, basePos, null, (x, y) =>
+      this.sampleTerrainUserZ(x, y)
+    );
+    const rig = this.buildNpcRigGroup(npcCfg);
+    const baseDims: Vec3 = { x: 0.58, y: 0.42, z: 1.55 };
+
+    const o = this.mk('Cubo', rig.root, baseDims, {
+      nombre: sameRoleCount === 1 ? `${meta.roleLabel}` : `${meta.roleLabel} ${sameRoleCount}`,
+      p: { ...basePos },
+      d: { ...baseDims },
+      gi: 0,
+      inc: 0,
+      roll: 0,
+      co: npcCfg.primaryColor,
+      col: false,
+      castShadow: this.shadowDef,
+      dyn: false,
+      climbable: false,
+      hazard: false,
+      npc: npcCfg,
+    });
+    this.npcRigs.set(o, rig);
+    this.npcRigKeys.set(
+      o,
+      JSON.stringify([npcCfg.preset, npcCfg.primaryColor, npcCfg.secondaryColor])
+    );
+    this.syncObjectShadowFlags(o);
+    this.ap(o);
+    this.elegir(o);
+    this.refreshLightingAndSunRays();
+    this.dirty = true;
+    this.commit();
+    this.emitState();
+    this.callbacks.onToast(
+      'success',
+      `Se agregó "${o.nombre}" (${meta.label}) listo para usar en Jugar (E para interactuar).`
+    );
+    return o;
+  }
+
+  private sampleTerrainUserZ(ux: number, uy: number): number {
+    if (!this.terrain.enabled || this.workspaceMode !== '3d') return 0;
+    return sampleTerrainHeight(
+      ux,
+      uy,
+      this.dim.x,
+      this.dim.y,
+      this.terrain,
+      this.terrainSculptGrid
+    );
+  }
+
+  public startPlacePuzzle(kind: PuzzlePrefabKind): void {
+    if (this.workspaceMode === '2d') return;
+    const preset = PUZZLE_PREFAB_PRESETS.find((p) => p.kind === kind);
+    if (!preset) return;
+    if (this.measureMode) this.terminarMedicion();
+    if (this.segmentMode) this.cancelSegmentMode();
+    if (this.noteMode) this.noteMode = false;
+    if (this.marqueeMode) this.setMarqueeMode(false);
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
+    if (this.placingNpcWaypointUid !== null) this.placingNpcWaypointUid = null;
+    if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
+    this.pendingPlacement = {
+      kind: 'puzzle',
+      tipo: preset.label,
+      puzzleKind: kind,
+    };
+    this.emitState();
+  }
+
+  public addPuzzlePrefab(kind: PuzzlePrefabKind, atPos?: Vec3): void {
+    if (this.workspaceMode === '2d') return;
+    this.stopObjMotionPreview();
+    this.stopNpcPreview(false);
+
+    const bx = Math.round((atPos ? atPos.x : this.dim.x * 0.5) * 1e4) / 1e4;
+    const by = Math.round((atPos ? atPos.y : this.dim.y * 0.5) * 1e4) / 1e4;
+    const gAt = (ux: number, uy: number) => {
+      const tz = this.sampleTerrainUserZ(ux, uy);
+      return Math.max(0, Math.round(tz * 1e4) / 1e4);
+    };
+    const r = (v: number) => Math.round(v * 1e4) / 1e4;
+
+    if (kind === 'plate_door') {
+      const idx = this.objs.filter((o) => o.nombre.startsWith('Placa presión')).length + 1;
+      const doorX = r(bx);
+      const doorY = r(by + 2.1);
+      const doorZ = gAt(doorX, doorY);
+      const plateX = r(bx);
+      const plateY = r(by);
+      const plateZ = gAt(plateX, plateY);
+
+      const door = this.addPrim('Cubo', {
+        nombre: `Puerta placa ${idx}`,
+        p: { x: doorX, y: doorY, z: r(doorZ + 1.15) },
+        d: { x: 2.2, y: 0.24, z: 2.3 },
+        co: '#475569',
+        pbr: { preset: 'metal', metalness: 0.55, roughness: 0.38 },
+        col: true,
+        castShadow: this.shadowDef,
+        dyn: false,
+        motion: {
+          mode: 'pingpong',
+          startMode: 'trigger',
+          loop: 'once',
+          durationSec: 0.85,
+          pauseSec: 0,
+          delta: { x: 0, y: 0, z: 2.2 },
+        },
+      });
+      if (!door) return;
+
+      const openOnPlayer = makeDefaultTriggerRule('move_toggle', door.id);
+      openOnPlayer.event = 'enter';
+      openOnPlayer.targetOp = 'activate';
+      openOnPlayer.once = false;
+      openOnPlayer.cooldownSec = 0.25;
+      const closeOnPlayer = makeDefaultTriggerRule('move_toggle', door.id);
+      closeOnPlayer.event = 'exit';
+      closeOnPlayer.targetOp = 'reverse';
+      closeOnPlayer.once = false;
+      closeOnPlayer.cooldownSec = 0.25;
+      const openOnBox = makeDefaultTriggerRule('move_toggle', door.id);
+      openOnBox.event = 'object_enter';
+      openOnBox.targetOp = 'activate';
+      openOnBox.once = false;
+      openOnBox.cooldownSec = 0.25;
+      const closeOnBox = makeDefaultTriggerRule('move_toggle', door.id);
+      closeOnBox.event = 'object_exit';
+      closeOnBox.targetOp = 'reverse';
+      closeOnBox.once = false;
+      closeOnBox.cooldownSec = 0.25;
+
+      const plate = this.addPrim('Cubo', {
+        nombre: `Placa presión ${idx}`,
+        p: { x: plateX, y: plateY, z: r(plateZ + 0.06) },
+        d: { x: 1.25, y: 1.25, z: 0.12 },
+        co: '#f59e0b',
+        pbr: { preset: 'plastic', metalness: 0.15, roughness: 0.35 },
+        col: true,
+        castShadow: this.shadowDef,
+        dyn: false,
+        triggers: [openOnPlayer, closeOnPlayer, openOnBox, closeOnBox],
+      });
+      if (!plate) return;
+      this.paint(door, true);
+      this.paint(plate, true);
+      this.elegir(plate);
+      this.refreshLightingAndSunRays();
+      this.dirty = true;
+      this.commit();
+      this.emitState();
+      this.callbacks.onToast(
+        'success',
+        `Se colocó Placa + Puerta ${idx}. Pisala o apoyá una caja encima en Jugar.`
+      );
+      return;
+    }
+
+    if (kind === 'key_door') {
+      const idx = this.objs.filter((o) => o.nombre.startsWith('Puerta llave')).length + 1;
+      const keyName = idx === 1 ? 'Llave dorada' : `Llave dorada ${idx}`;
+      const doorX = r(bx + 1.1);
+      const doorY = r(by + 1.1);
+      const doorZ = gAt(doorX, doorY);
+      const keyX = r(bx - 1.0);
+      const keyY = r(by);
+      const keyZ = gAt(keyX, keyY);
+
+      const door = this.addPrim('Cubo', {
+        nombre: `Puerta llave ${idx}`,
+        p: { x: doorX, y: doorY, z: r(doorZ + 1.2) },
+        d: { x: 1.5, y: 0.22, z: 2.4 },
+        co: '#b45309',
+        pbr: { preset: 'metal', metalness: 0.35, roughness: 0.5 },
+        col: true,
+        castShadow: this.shadowDef,
+        dyn: false,
+        motion: {
+          mode: 'rotate',
+          startMode: 'trigger',
+          loop: 'once',
+          durationSec: 0.85,
+          rotAxis: 'z',
+          rotAngleDeg: 90,
+          pivot: 'minX',
+        },
+      });
+      if (!door) return;
+
+      const unlockRule = makeDefaultTriggerRule('move_toggle', door.id);
+      unlockRule.event = 'interact';
+      unlockRule.targetOp = 'activate';
+      unlockRule.once = true;
+      unlockRule.conditionKind = 'has_key';
+      unlockRule.conditionKeyName = keyName;
+      unlockRule.consumeKey = true;
+
+      const hintRule = makeDefaultTriggerRule('message');
+      hintRule.event = 'interact';
+      hintRule.once = false;
+      hintRule.cooldownSec = 1.2;
+      hintRule.messageTone = 'warning';
+      hintRule.messageText = `Necesitás «${keyName}» para abrir esta puerta (tecla E).`;
+      door.triggers = [unlockRule, hintRule];
+
+      const keyPts: [number, number][] = [
+        [-0.48, -0.26], [-0.36, -0.46], [-0.18, -0.46], [-0.1, -0.14],
+        [0.16, -0.14], [0.16, -0.36], [0.27, -0.36], [0.27, -0.14],
+        [0.37, -0.14], [0.37, -0.46], [0.49, -0.46], [0.49, 0.12],
+        [-0.1, 0.12], [-0.18, 0.46], [-0.36, 0.46], [-0.48, 0.26],
+      ];
+      const keyObj = this.addPrim('Extruido', {
+        nombre: keyName,
+        pts: keyPts,
+        sg: 1,
+        d: { x: 0.65, y: 0.34, z: 0.1 },
+        inc: 90,
+        p: { x: keyX, y: keyY, z: r(keyZ + 0.52) },
+        co: '#facc15',
+        shininess: 90,
+        pbr: { preset: 'metal', metalness: 0.88, roughness: 0.2 },
+        col: false,
+        castShadow: this.shadowDef,
+        dyn: false,
+        collectible: {
+          kind: 'key',
+          points: 0,
+          keyName,
+          varName: '',
+          varDelta: 1,
+          respawnSec: 0,
+          addToInventory: true,
+        },
+      });
+      if (!keyObj) return;
+      this.paint(door, true);
+      this.paint(keyObj, true);
+      this.elegir(door);
+      this.refreshLightingAndSunRays();
+      this.dirty = true;
+      this.commit();
+      this.emitState();
+      this.callbacks.onToast(
+        'success',
+        `Se colocó «${keyName}» + Puerta llave ${idx}. Agarrá la llave y apretá E en la puerta.`
+      );
+      return;
+    }
+
+    if (kind === 'switch_bridge') {
+      const idx = this.objs.filter((o) => o.nombre.startsWith('Palanca puzzle')).length + 1;
+      const swX = r(bx);
+      const swY = r(by);
+      const swZ = gAt(swX, swY);
+      const brX = r(bx + 2.8);
+      const brY = r(by + 1.4);
+      const brZ = gAt(brX, brY);
+
+      const bridge = this.addPrim('Cubo', {
+        nombre: `Puente móvil ${idx}`,
+        p: { x: brX, y: brY, z: r(brZ + 0.18) },
+        d: { x: 3.4, y: 1.5, z: 0.26 },
+        co: '#0ea5e9',
+        pbr: { preset: 'metal', metalness: 0.35, roughness: 0.42 },
+        col: true,
+        castShadow: this.shadowDef,
+        dyn: false,
+        motion: {
+          mode: 'pingpong',
+          startMode: 'trigger',
+          loop: 'once',
+          durationSec: 1.4,
+          pauseSec: 0,
+          delta: { x: 3.0, y: 0, z: 0 },
+        },
+      });
+      if (!bridge) return;
+
+      const toggleRule = makeDefaultTriggerRule('move_toggle', bridge.id);
+      toggleRule.event = 'interact';
+      toggleRule.targetOp = 'toggle';
+      toggleRule.once = false;
+      toggleRule.cooldownSec = 0.4;
+
+      const msgRule = makeDefaultTriggerRule('message');
+      msgRule.event = 'interact';
+      msgRule.once = false;
+      msgRule.cooldownSec = 0.8;
+      msgRule.messageTone = 'info';
+      msgRule.messageText = '¡Activaste el puente móvil!';
+
+      const sw = this.addPrim('Cilindro', {
+        nombre: `Palanca puzzle ${idx}`,
+        p: { x: swX, y: swY, z: r(swZ + 0.55) },
+        d: { x: 0.46, y: 0.46, z: 1.1 },
+        co: '#06b6d4',
+        pbr: { preset: 'plastic', metalness: 0.2, roughness: 0.28 },
+        col: true,
+        castShadow: this.shadowDef,
+        dyn: false,
+        triggers: [toggleRule, msgRule],
+      });
+      if (!sw) return;
+      this.paint(bridge, true);
+      this.paint(sw, true);
+      this.elegir(sw);
+      this.refreshLightingAndSunRays();
+      this.dirty = true;
+      this.commit();
+      this.emitState();
+      this.callbacks.onToast(
+        'success',
+        `Se colocó Palanca [E] + Puente móvil ${idx}. Acercate y apretá E en Jugar.`
+      );
+      return;
+    }
+
+    if (kind === 'portal_pair') {
+      const idx = this.objs.filter((o) => o.nombre.startsWith('Portal A')).length + 1;
+      const ax = r(bx - 1.8);
+      const ay = r(by);
+      const az = gAt(ax, ay);
+      const bx2 = r(bx + 1.8);
+      const by2 = r(by);
+      const bz2 = gAt(bx2, by2);
+
+      const portalA = this.addPrim('Cilindro', {
+        nombre: `Portal A ${idx}`,
+        p: { x: ax, y: ay, z: r(az + 0.08) },
+        d: { x: 1.35, y: 1.35, z: 0.14 },
+        co: '#06b6d4',
+        pbr: { preset: 'plastic', metalness: 0.2, roughness: 0.15, clearcoat: 0.9 },
+        col: false,
+        castShadow: false,
+        dyn: false,
+      });
+      const portalB = this.addPrim('Cilindro', {
+        nombre: `Portal B ${idx}`,
+        p: { x: bx2, y: by2, z: r(bz2 + 0.08) },
+        d: { x: 1.35, y: 1.35, z: 0.14 },
+        co: '#a855f7',
+        pbr: { preset: 'plastic', metalness: 0.2, roughness: 0.15, clearcoat: 0.9 },
+        col: false,
+        castShadow: false,
+        dyn: false,
+      });
+      if (!portalA || !portalB) return;
+
+      const goB = makeDefaultTriggerRule('teleport', portalB.id);
+      goB.event = 'enter';
+      goB.once = false;
+      goB.cooldownSec = 1.0;
+      goB.teleportPos = { x: bx2, y: by2, z: bz2 };
+      portalA.triggers = [goB];
+
+      const goA = makeDefaultTriggerRule('teleport', portalA.id);
+      goA.event = 'enter';
+      goA.once = false;
+      goA.cooldownSec = 1.0;
+      goA.teleportPos = { x: ax, y: ay, z: az };
+      portalB.triggers = [goA];
+
+      this.paint(portalA, true);
+      this.paint(portalB, true);
+      this.elegir(portalA);
+      this.refreshLightingAndSunRays();
+      this.dirty = true;
+      this.commit();
+      this.emitState();
+      this.callbacks.onToast(
+        'success',
+        `Se colocó el par de portales A ↔ B ${idx}. Movelos adonde quieras: la conexión se mantiene sola.`
+      );
+      return;
+    }
+
+    if (kind === 'box_altar') {
+      const idx = this.objs.filter((o) => o.nombre.startsWith('Altar puzzle')).length + 1;
+      const altX = r(bx + 1.4);
+      const altY = r(by);
+      const altZ = gAt(altX, altY);
+      const boxX = r(bx - 1.1);
+      const boxY = r(by);
+      const boxZ = gAt(boxX, boxY);
+
+      const box = this.addPrim('Cubo', {
+        nombre: `Caja empujable ${idx}`,
+        p: { x: boxX, y: boxY, z: r(boxZ + 0.42) },
+        d: { x: 0.82, y: 0.82, z: 0.82 },
+        co: '#b45309',
+        pbr: { preset: 'wood', metalness: 0.04, roughness: 0.8 },
+        col: true,
+        castShadow: this.shadowDef,
+        dyn: true,
+      });
+      if (!box) return;
+
+      const rewardRule = makeDefaultTriggerRule('give_item');
+      rewardRule.event = 'object_enter';
+      rewardRule.once = true;
+      rewardRule.requiredObjectRef = box.id;
+      rewardRule.requiredObjectName = box.nombre;
+      rewardRule.rewardItemName = `Reliquia ${idx}`;
+      rewardRule.rewardItemKind = 'gem';
+      rewardRule.rewardItemPoints = 50;
+
+      const scoreRule = makeDefaultTriggerRule('add_score');
+      scoreRule.event = 'object_enter';
+      scoreRule.once = true;
+      scoreRule.requiredObjectRef = box.id;
+      scoreRule.points = 50;
+
+      const msgRule = makeDefaultTriggerRule('message');
+      msgRule.event = 'object_enter';
+      msgRule.once = true;
+      msgRule.requiredObjectRef = box.id;
+      msgRule.messageTone = 'success';
+      msgRule.messageText = `¡Puzzle resuelto! Obtuviste Reliquia ${idx} (+50 pts).`;
+
+      const altar = this.addPrim('Cilindro', {
+        nombre: `Altar puzzle ${idx}`,
+        p: { x: altX, y: altY, z: r(altZ + 0.06) },
+        d: { x: 1.5, y: 1.5, z: 0.12 },
+        co: '#10b981',
+        pbr: { preset: 'metal', metalness: 0.55, roughness: 0.28 },
+        col: true,
+        castShadow: this.shadowDef,
+        dyn: false,
+        triggers: [rewardRule, scoreRule, msgRule],
+      });
+      if (!altar) return;
+      this.paint(box, true);
+      this.paint(altar, true);
+      this.elegir(altar);
+      this.refreshLightingAndSunRays();
+      this.dirty = true;
+      this.commit();
+      this.emitState();
+      this.callbacks.onToast(
+        'success',
+        `Se colocó Caja empujable + Altar ${idx}. Empujá la caja al altar en Jugar para ganar el premio.`
+      );
+      return;
+    }
+
+    // hazard_trap
+    const idx = this.objs.filter((o) => o.nombre.startsWith('Trampa giratoria')).length + 1;
+    const tz = gAt(bx, by);
+    const trap = this.addPrim('Cubo', {
+      nombre: `Trampa giratoria ${idx}`,
+      p: { x: bx, y: by, z: r(tz + 0.72) },
+      d: { x: 3.4, y: 0.28, z: 0.28 },
+      co: '#ef4444',
+      pbr: { preset: 'metal', metalness: 0.65, roughness: 0.3 },
+      col: true,
+      castShadow: this.shadowDef,
+      dyn: false,
+      hazard: true,
+      motion: {
+        mode: 'rotate',
+        startMode: 'auto',
+        loop: 'loop',
+        durationSec: 3.2,
+        rotAxis: 'z',
+        rotAngleDeg: 90,
+        pivot: 'center',
+      },
+    });
+    if (!trap) return;
+    this.paint(trap, true);
+    this.elegir(trap);
+    this.refreshLightingAndSunRays();
+    this.dirty = true;
+    this.commit();
+    this.emitState();
+    this.callbacks.onToast(
+      'success',
+      `Se colocó Trampa giratoria ${idx}. Ajustá velocidad y tamaño en el panel derecho.`
+    );
+  }
+
+  public setShowTriggerLinks(enabled: boolean): void {
+    this.showTriggerLinks = !!enabled;
+    this.triggerLinksSignature = '';
+    this.refreshTriggerLinks();
+    this.emitState();
+  }
+
+  private disposeTriggerLinks(): void {
+    if (!this.triggerLinksGroup) return;
+    this.triggerLinksGroup.traverse((child) => {
+      const m = child as THREE.Mesh | THREE.Line;
+      if ('geometry' in m && m.geometry) m.geometry.dispose();
+      if ('material' in m && m.material) {
+        if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+        else m.material.dispose();
+      }
+    });
+    this.scene?.remove(this.triggerLinksGroup);
+    this.triggerLinksGroup = null;
+  }
+
+  private getObjectCenterWorld(obj: SceneObject): THREE.Vector3 {
+    obj.h.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(obj.h);
+    if (!box.isEmpty()) {
+      const c = new THREE.Vector3();
+      box.getCenter(c);
+      return c;
+    }
+    return userToWorld(obj.p);
+  }
+
+  private refreshTriggerLinks(): void {
+    if (!this.scene) return;
+    if (!this.showTriggerLinks || this.playModeState.active || this.workspaceMode !== '3d') {
+      if (this.triggerLinksGroup) {
+        this.disposeTriggerLinks();
+        this.triggerLinksSignature = '';
+        this.needsRender = true;
+      }
+      return;
+    }
+
+    const links: {
+      from: THREE.Vector3;
+      to: THREE.Vector3;
+      color: number;
+      bidirectionalHint?: boolean;
+    }[] = [];
+
+    const sigParts: string[] = [
+      this.terrain.enabled ? 'T1' : 'T0',
+      String(this.objs.length),
+    ];
+
+    const findTargetWorld = (targetId?: string | null): THREE.Vector3 | null => {
+      if (!targetId) return null;
+      const grp = this.findGroupByKey(targetId);
+      if (grp) {
+        const ms = this.miembros(grp);
+        if (!ms.length) return null;
+        const b = new THREE.Box3();
+        ms.forEach((m) => {
+          m.h.updateMatrixWorld(true);
+          b.expandByObject(m.h);
+        });
+        if (!b.isEmpty()) {
+          const c = new THREE.Vector3();
+          b.getCenter(c);
+          return c;
+        }
+        return null;
+      }
+      const target = this.objs.find((x) => x.id === targetId);
+      return target ? this.getObjectCenterWorld(target) : null;
+    };
+
+    const seenPairs = new Set<string>();
+    for (const o of this.objs) {
+      if (o.hidden || o.g?.hidden || !o.triggers?.length) continue;
+      for (const r of o.triggers) {
+        if (!r.enabled) continue;
+        let toPos: THREE.Vector3 | null = null;
+        let color = 0x06b6d4;
+        if (
+          r.action === 'move_toggle' ||
+          r.action === 'unlock_use' ||
+          r.action === 'play_cinematic'
+        ) {
+          toPos = findTargetWorld(r.targetObjId);
+          color = 0x06b6d4;
+        } else if (r.action === 'show_hide') {
+          toPos = findTargetWorld(r.targetObjId);
+          color = 0xf59e0b;
+        } else if (r.action === 'teleport') {
+          toPos = r.targetObjId
+            ? findTargetWorld(r.targetObjId)
+            : r.teleportPos
+            ? userToWorld(r.teleportPos)
+            : null;
+          color = 0xa855f7;
+        } else if (r.requiredObjectRef && r.event === 'object_enter') {
+          // Show dashed emerald link from required push-box -> altar
+          const boxPos = findTargetWorld(r.requiredObjectRef);
+          if (boxPos) {
+            const altarPos = this.getObjectCenterWorld(o);
+            const key = `req:${r.requiredObjectRef}->${o.id}`;
+            if (!seenPairs.has(key)) {
+              seenPairs.add(key);
+              links.push({ from: boxPos, to: altarPos, color: 0x10b981 });
+              sigParts.push(
+                `${key}:${boxPos.x.toFixed(2)},${boxPos.y.toFixed(2)},${boxPos.z.toFixed(2)}>${altarPos.x.toFixed(2)},${altarPos.y.toFixed(2)},${altarPos.z.toFixed(2)}`
+              );
+            }
+          }
+          continue;
+        }
+        if (!toPos) continue;
+        const fromPos = this.getObjectCenterWorld(o);
+        if (fromPos.distanceTo(toPos) < 0.08) continue;
+        const pairKey = `${o.id}->${r.targetObjId || 'pos'}:${r.action}`;
+        if (seenPairs.has(pairKey)) continue;
+        seenPairs.add(pairKey);
+        links.push({ from: fromPos, to: toPos, color });
+        sigParts.push(
+          `${pairKey}:${fromPos.x.toFixed(2)},${fromPos.y.toFixed(2)},${fromPos.z.toFixed(2)}>${toPos.x.toFixed(2)},${toPos.y.toFixed(2)},${toPos.z.toFixed(2)}`
+        );
+      }
+    }
+
+    const nextSig = sigParts.join('|');
+    if (nextSig === this.triggerLinksSignature) return;
+    this.triggerLinksSignature = nextSig;
+
+    this.disposeTriggerLinks();
+    if (!links.length) {
+      this.needsRender = true;
+      return;
+    }
+
+    const group = new THREE.Group();
+    group.name = 'trigger_links_group';
+    const noRay = () => {};
+
+    const pairKeysSet = new Set<string>();
+    for (const ln of links) {
+      const k = `${ln.from.x.toFixed(1)},${ln.from.z.toFixed(1)}->${ln.to.x.toFixed(1)},${ln.to.z.toFixed(1)}`;
+      pairKeysSet.add(k);
+    }
+
+    for (const ln of links) {
+      const dist = ln.from.distanceTo(ln.to);
+      const revKey = `${ln.to.x.toFixed(1)},${ln.to.z.toFixed(1)}->${ln.from.x.toFixed(1)},${ln.from.z.toFixed(1)}`;
+      const isBidir = pairKeysSet.has(revKey);
+      const lift = clamp(dist * 0.24, 0.45, 2.2) + (isBidir && ln.from.x > ln.to.x ? 0.35 : 0);
+      const mid = ln.from.clone().lerp(ln.to, 0.5);
+      mid.y = Math.max(ln.from.y, ln.to.y) + lift;
+      if (isBidir) {
+        const flatDir = new THREE.Vector3(ln.to.x - ln.from.x, 0, ln.to.z - ln.from.z);
+        if (flatDir.lengthSq() > 1e-5) {
+          flatDir.normalize();
+          const side = new THREE.Vector3(-flatDir.z, 0, flatDir.x);
+          mid.addScaledVector(side, clamp(dist * 0.12, 0.28, 0.65));
+        }
+      }
+      const curve = new THREE.QuadraticBezierCurve3(
+        ln.from.clone().add(new THREE.Vector3(0, 0.14, 0)),
+        mid,
+        ln.to.clone().add(new THREE.Vector3(0, 0.18, 0))
+      );
+      const pts = curve.getPoints(28);
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+      const lineMat = new THREE.LineDashedMaterial({
+        color: ln.color,
+        dashSize: 0.26,
+        gapSize: 0.16,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      });
+      const line = new THREE.Line(lineGeo, lineMat);
+      line.computeLineDistances();
+      line.renderOrder = 14;
+      line.raycast = noRay;
+      group.add(line);
+
+      // Small origin dot
+      const dotGeo = new THREE.SphereGeometry(0.075, 10, 8);
+      const dotMat = new THREE.MeshBasicMaterial({
+        color: ln.color,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      });
+      const dot = new THREE.Mesh(dotGeo, dotMat);
+      dot.position.copy(pts[0]);
+      dot.renderOrder = 14;
+      dot.raycast = noRay;
+      group.add(dot);
+
+      // Arrowhead near destination
+      const tip = pts[pts.length - 1];
+      const prev = pts[Math.max(0, pts.length - 3)];
+      const dir = tip.clone().sub(prev);
+      if (dir.lengthSq() > 1e-6) {
+        dir.normalize();
+        const coneGeo = new THREE.ConeGeometry(0.095, 0.26, 10);
+        const coneMat = new THREE.MeshBasicMaterial({
+          color: ln.color,
+          transparent: true,
+          opacity: 0.95,
+          depthWrite: false,
+        });
+        const cone = new THREE.Mesh(coneGeo, coneMat);
+        cone.position.copy(tip).addScaledVector(dir, -0.06);
+        cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+        cone.renderOrder = 14;
+        cone.raycast = noRay;
+        group.add(cone);
+      }
+    }
+
+    this.triggerLinksGroup = group;
+    this.scene.add(group);
+    this.needsRender = true;
+  }
+
+  public validateGameSetup(): { issues: string[]; ok: boolean } {
+    const issues: string[] = [];
+    const objIds = new Set(this.objs.map((o) => o.id));
+    const grpKeys = new Set(this.grupos.map((g) => this.groupKey(g.id)));
+    const availableKeys = new Set<string>();
+    for (const o of this.objs) {
+      if (o.collectible?.kind === 'key') {
+        const kn = (o.collectible.keyName || o.nombre || '').trim().toLowerCase();
+        if (kn) availableKeys.add(kn);
+      }
+      for (const r of o.triggers || []) {
+        if (r.action === 'give_item' && r.rewardItemKind === 'key' && r.rewardItemName?.trim()) {
+          availableKeys.add(r.rewardItemName.trim().toLowerCase());
+        }
+      }
+      for (const nt of o.npc?.triggers || []) {
+        for (const it of nt.shopItems || []) {
+          if (it.kind === 'key' && (it.keyName || it.name)?.trim()) {
+            availableKeys.add((it.keyName || it.name).trim().toLowerCase());
+          }
+        }
+      }
+      for (const nd of o.npc?.nodes || []) {
+        for (const ch of nd.choices || []) {
+          if (ch.giveKeyName?.trim()) availableKeys.add(ch.giveKeyName.trim().toLowerCase());
+        }
+      }
+    }
+
+    for (const o of this.objs) {
+      for (const r of o.triggers || []) {
+        if (!r.enabled) continue;
+        if (
+          (r.action === 'move_toggle' ||
+            r.action === 'show_hide' ||
+            r.action === 'unlock_use') &&
+          r.targetObjId &&
+          !objIds.has(r.targetObjId) &&
+          !grpKeys.has(r.targetObjId)
+        ) {
+          issues.push(`«${o.nombre}» apunta a un objeto que ya no existe.`);
+        }
+        if (r.action === 'teleport' && r.targetObjId && !objIds.has(r.targetObjId) && !grpKeys.has(r.targetObjId)) {
+          issues.push(`El teletransporte en «${o.nombre}» apunta a un destino borrado.`);
+        }
+        if (r.conditionKind === 'has_key' && r.conditionKeyName?.trim()) {
+          if (!availableKeys.has(r.conditionKeyName.trim().toLowerCase())) {
+            issues.push(`«${o.nombre}» pide la llave «${r.conditionKeyName.trim()}», pero no hay ninguna en el nivel.`);
+          }
+        }
+        if (r.event === 'object_enter' && r.requiredObjectRef && !objIds.has(r.requiredObjectRef)) {
+          issues.push(`«${o.nombre}» espera una caja u objeto que ya fue borrado.`);
+        }
+      }
+    }
+
+    if (issues.length === 0) {
+      this.callbacks.onToast('success', 'Todo en orden: las conexiones, llaves y destinos están listos para jugar.');
+    } else {
+      this.callbacks.onToast('warning', issues[0] + (issues.length > 1 ? ` (+${issues.length - 1} más)` : ''));
+    }
+    return { issues, ok: issues.length === 0 };
+  }
+
+  public setSelectedNpc(config: ObjectNpcConfig | null): void {
+    if (!this.sel) return;
+    this.setObjectNpcByUid(this.uidOf(this.sel), config);
+  }
+
+  public setObjectNpcByUid(uid: number, config: ObjectNpcConfig | null): void {
+    const o = this.objs.find((x) => this.uidOf(x) === uid);
+    if (!o || o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+    if (this.npcPreviewUid === uid) {
+      this.stopNpcPreview(false);
+    }
+    const norm = config && config.enabled ? normalizeNpcConfig(config) : null;
+    if (!norm) {
+      o.npc = null;
+      this.disposeNpcRigForObject(o);
+      this.geoDe(o);
+      this.paint(o, true);
+      this.ap(o);
+      this.refreshNpcPathGuide();
+      this.dirty = true;
+      this.scheduleCommit();
+      this.emitState();
+      return;
+    }
+    if (norm.behaviorMode === 'patrol' && norm.waypoints.length < 2) {
+      const p0: Vec3 = {
+        x: Math.round(o.p.x * 1e4) / 1e4,
+        y: Math.round(o.p.y * 1e4) / 1e4,
+        z: Math.max(0, Math.round(o.p.z * 1e4) / 1e4),
+      };
+      const p1: Vec3 = {
+        x: +(p0.x + 2.4).toFixed(4),
+        y: p0.y,
+        z: p0.z,
+      };
+      norm.waypoints = norm.waypoints.length === 1 ? [{ ...norm.waypoints[0] }, p1] : [p0, p1];
+    }
+    o.npc = norm;
+    o.co = norm.primaryColor;
+    o.col = false;
+    o.dyn = false;
+    o.climbable = false;
+    o.hazard = false;
+    o.collectible = null;
+    o.vehicle = null;
+    o.motion = null;
+    if (o.base.x === 1 && o.base.y === 1 && o.base.z === 1) {
+      o.base = { x: 0.58, y: 0.42, z: 1.55 };
+      o.d = { x: 0.58, y: 0.42, z: 1.55 };
+    }
+    this.syncObjectNpcRig(o);
+    this.ap(o);
+    this.refreshNpcPathGuide();
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public addNpcWaypointHere(): void {
+    const o = this.sel;
+    if (!o || !o.npc?.enabled) return;
+    const wps = [...(o.npc.waypoints || [])];
+    const curPt: Vec3 = {
+      x: Math.round(o.p.x * 1e4) / 1e4,
+      y: Math.round(o.p.y * 1e4) / 1e4,
+      z: Math.max(0, Math.round(o.p.z * 1e4) / 1e4),
+    };
+    const matchesExisting = wps.some(
+      (w) => Math.hypot(w.x - curPt.x, w.y - curPt.y, w.z - curPt.z) < 0.2
+    );
+    let nextPt: Vec3;
+    if (wps.length === 0) {
+      nextPt = curPt;
+    } else if (!matchesExisting) {
+      nextPt = curPt;
+    } else {
+      const last = wps[wps.length - 1];
+      const prev = wps.length >= 2 ? wps[wps.length - 2] : null;
+      let dx = prev ? last.x - prev.x : 1.8;
+      let dy = prev ? last.y - prev.y : 0;
+      const len = Math.hypot(dx, dy);
+      if (len > 1e-4) {
+        const step = Math.min(2.4, Math.max(1.2, len));
+        dx = (dx / len) * step;
+        dy = (dy / len) * step;
+      } else {
+        dx = 1.8;
+        dy = 0;
+      }
+      let candX = +(last.x + dx).toFixed(4);
+      let candY = +(last.y + dy).toFixed(4);
+      // Keep automatically generated extensions comfortably inside workspace bounds if possible
+      if (candX > this.dim.x - 0.3 || candX < 0.3 || candY > this.dim.y - 0.3 || candY < 0.3) {
+        const rotX = -dy;
+        const rotY = dx;
+        candX = clamp(+(last.x + rotX).toFixed(4), 0.3, Math.max(0.5, this.dim.x - 0.3));
+        candY = clamp(+(last.y + rotY).toFixed(4), 0.3, Math.max(0.5, this.dim.y - 0.3));
+      }
+      nextPt = {
+        x: candX,
+        y: candY,
+        z: Math.max(0, +(last.z).toFixed(4)),
+      };
+    }
+    wps.push(nextPt);
+    this.setSelectedNpc({
+      ...o.npc,
+      behaviorMode: 'patrol',
+      waypoints: wps,
+    });
+  }
+
+  public startPlaceNpcWaypoint(uid?: number): void {
+    if (this.workspaceMode === '2d' || this.playModeState.active) return;
+    const o = uid !== undefined ? this.getObjectByUid(uid) : this.sel;
+    if (!o || !o.npc?.enabled) return;
+    if (this.sel !== o) this.elegir(o);
+    if (this.measureMode) this.terminarMedicion();
+    if (this.segmentMode) this.cancelSegmentMode();
+    if (this.noteMode) this.noteMode = false;
+    if (this.marqueeMode) this.setMarqueeMode(false);
+    if (this.pendingPlacement) this.pendingPlacement = null;
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
+    if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
+    this.stopNpcPreview(false);
+    this.placingNpcWaypointUid = this.uidOf(o);
+    this.emitState();
+  }
+
+  public cancelPlaceNpcWaypoint(): void {
+    if (this.placingNpcWaypointUid === null) return;
+    this.placingNpcWaypointUid = null;
+    this.hideSnapMarker();
+    this.callbacks.onPlacementTagChange({ visible: false, x: 0, y: 0, text: '' });
+    this.emitState();
+  }
+
+  public togglePlaceNpcWaypoint(uid?: number): void {
+    const targetUid =
+      uid !== undefined ? uid : this.sel ? this.uidOf(this.sel) : null;
+    if (
+      this.placingNpcWaypointUid !== null &&
+      (targetUid === null || this.placingNpcWaypointUid === targetUid)
+    ) {
+      this.cancelPlaceNpcWaypoint();
+    } else {
+      this.startPlaceNpcWaypoint(targetUid ?? undefined);
+    }
+  }
+
+  private appendNpcWaypointAt(coords: Vec3): void {
+    const o =
+      this.placingNpcWaypointUid !== null
+        ? this.getObjectByUid(this.placingNpcWaypointUid)
+        : this.sel;
+    if (!o || !o.npc?.enabled) {
+      this.cancelPlaceNpcWaypoint();
+      return;
+    }
+    const pt: Vec3 = {
+      x: Math.round(coords.x * 1e4) / 1e4,
+      y: Math.round(coords.y * 1e4) / 1e4,
+      z: Math.max(0, Math.round(coords.z * 1e4) / 1e4),
+    };
+    const wps = [...(o.npc.waypoints || []), pt];
+    this.setSelectedNpc({
+      ...o.npc,
+      behaviorMode: 'patrol',
+      waypoints: wps,
+    });
+    this.callbacks.onToast(
+      'success',
+      `Punto ${wps.length} agregado (${fmt(pt.x)}, ${fmt(pt.y)}, ${fmt(pt.z)} m).`
+    );
+  }
+
+  public toggleNpcPreview(uid?: number): void {
+    if (this.playModeState.active) return;
+    const targetObj = uid !== undefined ? this.getObjectByUid(uid) : this.sel;
+    if (!targetObj || !targetObj.npc?.enabled) {
+      this.stopNpcPreview(true);
+      return;
+    }
+    const targetUid = this.uidOf(targetObj);
+    if (this.npcPreviewUid === targetUid) {
+      this.stopNpcPreview(true);
+      return;
+    }
+    this.stopObjMotionPreview(false);
+    this.stopGroupMotionPreview(false);
+    this.stopNpcPreview(false);
+    this.syncObjectNpcRig(targetObj);
+    const startW =
+      targetObj.npc.behaviorMode === 'patrol' && targetObj.npc.waypoints.length
+        ? userToWorld(targetObj.npc.waypoints[0])
+        : new THREE.Vector3(targetObj.p.x, targetObj.p.z, -targetObj.p.y);
+    let initYaw = THREE.MathUtils.degToRad(targetObj.gi || 0);
+    if (
+      targetObj.npc.behaviorMode === 'patrol' &&
+      targetObj.npc.waypoints.length >= 2
+    ) {
+      const p1 = userToWorld(targetObj.npc.waypoints[1]);
+      const dx = p1.x - startW.x;
+      const dz = p1.z - startW.z;
+      if (dx * dx + dz * dz > 1e-6) initYaw = Math.atan2(-dx, -dz);
+    }
+    this.npcPreviewUid = targetUid;
+    this.npcPreviewState = {
+      waypointIdx: targetObj.npc.waypoints.length >= 2 ? 1 : 0,
+      pingPongDir: 1,
+      pauseTimer: 0,
+      pos: startW.clone(),
+      yaw: initYaw,
+    };
+    this.needsRender = true;
+    this.emitState();
+  }
+
+  public stopNpcPreview(emit = false): void {
+    if (this.npcPreviewUid === null) return;
+    const prevUid = this.npcPreviewUid;
+    this.npcPreviewUid = null;
+    this.npcPreviewState = null;
+    const prevObj = this.objs.find((x) => this.uidOf(x) === prevUid);
+    if (prevObj) {
+      const rig = this.npcRigs.get(prevObj);
+      if (rig) {
+        animatePlayAvatarRig(rig, 0, 0, true, false);
+        rig.walkPhase = 0;
+      }
+      this.ap(prevObj);
+    }
+    this.needsRender = true;
+    if (emit) this.emitState();
+  }
+
+  private buildNpcRigGroup(cfg: ObjectNpcConfig): PlayAvatarRig {
+    const rig = createPlayAvatarRig({
+      preset: cfg.preset,
+      primaryColor: cfg.primaryColor,
+      secondaryColor: cfg.secondaryColor,
+      customMeshId: null,
+    });
+    rig.root.scale.set(1 / 0.58, 1 / 1.55, 1 / 0.42);
+    return rig;
+  }
+
+  private disposeNpcRigForObject(o: SceneObject): void {
+    const rig = this.npcRigs.get(o);
+    if (!rig) return;
+    disposePlayAvatarRig(rig);
+    this.npcRigs.delete(o);
+    this.npcRigKeys.delete(o);
+  }
+
+  private syncObjectNpcRig(o: SceneObject): void {
+    if (!o.npc?.enabled) {
+      this.disposeNpcRigForObject(o);
+      return;
+    }
+    const key = JSON.stringify([
+      o.npc.preset,
+      o.npc.primaryColor,
+      o.npc.secondaryColor,
+    ]);
+    const existing = this.npcRigs.get(o);
+    if (existing && this.npcRigKeys.get(o) === key && o.inner === existing.root) {
+      return;
+    }
+    this.disposeNpcRigForObject(o);
+    if (o.inner && o.inner.parent === o.h) {
+      this.clearPolyEdgeOverlay(o.inner);
+      o.inner.traverse((c) => {
+        const m = c as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.geometry?.dispose();
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        mats.forEach((mt) => mt?.dispose());
+      });
+      o.h.remove(o.inner);
+    }
+    const rig = this.buildNpcRigGroup(o.npc);
+    o.inner = rig.root;
+    o.h.add(rig.root);
+    this.npcRigs.set(o, rig);
+    this.npcRigKeys.set(o, key);
+    this.syncObjectShadowFlags(o);
+    const planes = this.getActiveSectionCutPlanes();
+    if (planes.length > 0) this.applySectionCutToObject(o, planes);
+  }
+
+  private clearNpcPathGuide(): void {
+    if (!this.npcPathGuideGroup) return;
+    while (this.npcPathGuideGroup.children.length) {
+      const ch = this.npcPathGuideGroup.children[0];
+      this.npcPathGuideGroup.remove(ch);
+      ch.traverse((c) => {
+        const obj = c as THREE.Mesh | THREE.Line;
+        if (obj.geometry) obj.geometry.dispose();
+        const mat = (obj as THREE.Mesh).material;
+        if (Array.isArray(mat)) mat.forEach((m) => m?.dispose());
+        else if (mat) mat.dispose();
+      });
+    }
+  }
+
+  private refreshNpcPathGuide(): void {
+    if (!this.scene) return;
+    if (!this.npcPathGuideGroup) {
+      this.npcPathGuideGroup = new THREE.Group();
+      this.scene.add(this.npcPathGuideGroup);
+    }
+    this.clearNpcPathGuide();
+    const o = this.sel;
+    if (
+      this.playModeState.active ||
+      this.workspaceMode !== '3d' ||
+      !o ||
+      !o.npc?.enabled
+    ) {
+      this.npcPathGuideGroup.visible = false;
+      return;
+    }
+
+    const hasPatrolPath =
+      o.npc.behaviorMode === 'patrol' && o.npc.waypoints.length >= 2;
+    const visionTrigger = (o.npc.triggers || []).find(
+      (t) => t.enabled && t.kind === 'vision_chase'
+    );
+    if (!hasPatrolPath && !visionTrigger) {
+      this.npcPathGuideGroup.visible = false;
+      return;
+    }
+
+    if (hasPatrolPath) {
+      const ptsWorld = o.npc.waypoints.map((w) => {
+        const v = userToWorld(w);
+        v.y += 0.04;
+        return v;
+      });
+      const linePts =
+        o.npc.loopMode === 'loop' && ptsWorld.length > 2
+          ? [...ptsWorld, ptsWorld[0].clone()]
+          : ptsWorld;
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(linePts);
+      const lineMat = new THREE.LineBasicMaterial({
+        color: 0x22d3ee,
+        transparent: true,
+        opacity: 0.85,
+      });
+      this.npcPathGuideGroup.add(new THREE.Line(lineGeo, lineMat));
+
+      const dotGeo = new THREE.SphereGeometry(0.09, 12, 10);
+      const dotMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      const firstDotMat = new THREE.MeshBasicMaterial({ color: 0x34d399 });
+      const lastDotMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+      ptsWorld.forEach((pt, idx) => {
+        const mat =
+          idx === 0
+            ? firstDotMat
+            : idx === ptsWorld.length - 1
+            ? lastDotMat
+            : dotMat;
+        const m = new THREE.Mesh(dotGeo.clone(), mat.clone());
+        m.position.copy(pt);
+        this.npcPathGuideGroup!.add(m);
+      });
+      dotGeo.dispose();
+      dotMat.dispose();
+      firstDotMat.dispose();
+      lastDotMat.dispose();
+    }
+
+    // Draw Vision Cone for vision_chase trigger
+    if (visionTrigger) {
+      const origin =
+        o.npc.behaviorMode === 'patrol' && o.npc.waypoints.length >= 1
+          ? userToWorld(o.npc.waypoints[0])
+          : new THREE.Vector3(o.p.x, o.p.z, -o.p.y);
+      let yaw = THREE.MathUtils.degToRad(o.gi || 0);
+      if (o.npc.behaviorMode === 'patrol' && o.npc.waypoints.length >= 2) {
+        const p1 = userToWorld(o.npc.waypoints[1]);
+        const dx = p1.x - origin.x;
+        const dz = p1.z - origin.z;
+        if (dx * dx + dz * dz > 1e-6) {
+          yaw = Math.atan2(-dx, -dz);
+        }
+      }
+      const range = clamp(visionTrigger.visionRange ?? 6, 1.5, 35);
+      const fovRad = THREE.MathUtils.degToRad(
+        clamp(visionTrigger.visionAngleDeg ?? 100, 15, 360)
+      );
+      const halfAngle = fovRad * 0.5;
+      const segs = Math.max(12, Math.round((fovRad / Math.PI) * 28));
+      const coneY = origin.y + 0.05;
+
+      const fanVerts: number[] = [];
+      const arcPts: THREE.Vector3[] = [];
+      if (fovRad < Math.PI * 1.99) {
+        arcPts.push(new THREE.Vector3(origin.x, coneY, origin.z));
+      }
+      for (let i = 0; i <= segs; i++) {
+        const ang = yaw + THREE.MathUtils.lerp(-halfAngle, halfAngle, i / segs);
+        const px = origin.x - Math.sin(ang) * range;
+        const pz = origin.z - Math.cos(ang) * range;
+        arcPts.push(new THREE.Vector3(px, coneY, pz));
+        if (i < segs) {
+          const ang2 =
+            yaw + THREE.MathUtils.lerp(-halfAngle, halfAngle, (i + 1) / segs);
+          const p2x = origin.x - Math.sin(ang2) * range;
+          const p2z = origin.z - Math.cos(ang2) * range;
+          fanVerts.push(origin.x, coneY, origin.z);
+          fanVerts.push(px, coneY, pz);
+          fanVerts.push(p2x, coneY, p2z);
+        }
+      }
+      if (fovRad < Math.PI * 1.99) {
+        arcPts.push(new THREE.Vector3(origin.x, coneY, origin.z));
+      }
+
+      const fanGeo = new THREE.BufferGeometry();
+      fanGeo.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(fanVerts, 3)
+      );
+      const fanMat = new THREE.MeshBasicMaterial({
+        color: 0xf43f5e,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.npcPathGuideGroup.add(new THREE.Mesh(fanGeo, fanMat));
+
+      const arcGeo = new THREE.BufferGeometry().setFromPoints(arcPts);
+      const arcMat = new THREE.LineBasicMaterial({
+        color: 0xfb7185,
+        transparent: true,
+        opacity: 0.9,
+      });
+      this.npcPathGuideGroup.add(new THREE.Line(arcGeo, arcMat));
+    }
+
+    this.npcPathGuideGroup.visible = true;
+    this.needsRender = true;
+  }
+
+  private stepEditorNpcPreview(dt: number): boolean {
+    const pObj = this.objs.find((x) => this.uidOf(x) === this.npcPreviewUid);
+    if (!pObj || !pObj.npc?.enabled || !this.npcPreviewState) {
+      this.stopNpcPreview(false);
+      return false;
+    }
+    const rig = this.npcRigs.get(pObj);
+    if (!rig) {
+      this.stopNpcPreview(false);
+      return false;
+    }
+    const cfg = pObj.npc;
+    const st = this.npcPreviewState;
+    let speed = 0;
+
+    if (cfg.behaviorMode === 'patrol' && cfg.waypoints.length >= 2) {
+      if (st.pauseTimer > 0) {
+        st.pauseTimer = Math.max(0, st.pauseTimer - dt);
+      } else {
+        const target = userToWorld(
+          cfg.waypoints[clamp(st.waypointIdx, 0, cfg.waypoints.length - 1)]
+        );
+        const dx = target.x - st.pos.x;
+        const dy = target.y - st.pos.y;
+        const dz = target.z - st.pos.z;
+        const horizDist = Math.hypot(dx, dz);
+        const stepDist = cfg.speed * dt;
+        if (horizDist <= Math.max(0.05, stepDist)) {
+          st.pos.copy(target);
+          st.pauseTimer = cfg.pauseSec;
+          if (cfg.loopMode === 'loop') {
+            st.waypointIdx = (st.waypointIdx + 1) % cfg.waypoints.length;
+          } else {
+            let nextIdx = st.waypointIdx + st.pingPongDir;
+            if (nextIdx >= cfg.waypoints.length) {
+              st.pingPongDir = -1;
+              nextIdx = Math.max(0, cfg.waypoints.length - 2);
+            } else if (nextIdx < 0) {
+              st.pingPongDir = 1;
+              nextIdx = Math.min(cfg.waypoints.length - 1, 1);
+            }
+            st.waypointIdx = nextIdx;
+          }
+        } else {
+          const inv = 1 / horizDist;
+          st.pos.x += dx * inv * stepDist;
+          st.pos.z += dz * inv * stepDist;
+          const totalDist = Math.hypot(dx, dy, dz);
+          if (totalDist > 1e-5) {
+            st.pos.y += (dy / horizDist) * stepDist;
+          }
+          const desiredYaw = Math.atan2(-dx, -dz);
+          let dYaw = desiredYaw - st.yaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          st.yaw += dYaw * (1 - Math.exp(-10 * dt));
+          speed = cfg.speed;
+        }
+      }
+      pObj.h.position.copy(st.pos);
+      pObj.h.rotation.set(0, st.yaw, 0, 'YXZ');
+      pObj.h.updateMatrixWorld(true);
+    }
+
+    animatePlayAvatarRig(rig, dt, speed, true, false);
+    return true;
+  }
+
+  private resetPlayNpcs(): void {
+    this.playNpcStates.forEach((st) => {
+      animatePlayAvatarRig(st.rig, 0, 0, true, false);
+      st.rig.walkPhase = 0;
+      this.ap(st.obj);
+    });
+    this.playNpcStates.clear();
+  }
+
+  private initPlayNpcs(): void {
+    this.playNpcStates.clear();
+    this.playNpcUnlockedTrades.clear();
+    this.playNpcShopPurchases.clear();
+    this.playNpcLastActionNote = null;
+    this.playActiveDialogue = null;
+    for (const o of this.objs) {
+      if (!o.npc?.enabled || this.playHiddenObjIds.has(o.id)) continue;
+      this.syncObjectNpcRig(o);
+      const rig = this.npcRigs.get(o);
+      if (!rig) continue;
+      const cfg = o.npc;
+      const startW =
+        cfg.behaviorMode === 'patrol' && cfg.waypoints.length > 0
+          ? userToWorld(cfg.waypoints[0])
+          : new THREE.Vector3(o.p.x, o.p.z, -o.p.y);
+      if (this.terrain.enabled && this.workspaceMode === '3d') {
+        startW.y = Math.max(
+          startW.y,
+          this.sampleTerrainWorldY(startW.x, startW.z)
+        );
+      }
+      let initYaw = THREE.MathUtils.degToRad(o.gi || 0);
+      if (cfg.behaviorMode === 'patrol' && cfg.waypoints.length >= 2) {
+        const p1 = userToWorld(cfg.waypoints[1]);
+        const dx = p1.x - startW.x;
+        const dz = p1.z - startW.z;
+        if (dx * dx + dz * dz > 1e-6) {
+          initYaw = Math.atan2(-dx, -dz);
+        }
+      }
+      o.h.position.copy(startW);
+      o.h.rotation.set(0, initYaw, 0, 'YXZ');
+      o.h.updateMatrixWorld(true);
+      animatePlayAvatarRig(rig, 0, 0, true, false);
+      this.playNpcStates.set(o.id, {
+        obj: o,
+        config: cfg,
+        rig,
+        pos: startW.clone(),
+        yaw: initYaw,
+        waypointIdx: cfg.behaviorMode === 'patrol' && cfg.waypoints.length >= 2 ? 1 : 0,
+        pingPongDir: 1,
+        pauseTimer: 0,
+        speed: 0,
+        chasing: false,
+        loseSightTimer: 0,
+        chaseCooldown: 0,
+        lastSeenPos: null,
+      });
+    }
+  }
+
+  private stepPlayDialogueIdle(dt: number, colliders: THREE.Object3D[]): void {
+    if (!this.playActiveDialogue) return;
+    const talkingNpc = this.playNpcStates.get(this.playActiveDialogue.npcObjId);
+    if (talkingNpc) {
+      const dx = this.playBody.pos.x - talkingNpc.pos.x;
+      const dz = this.playBody.pos.z - talkingNpc.pos.z;
+      if (dx * dx + dz * dz > 1e-5) {
+        const desiredYaw = Math.atan2(-dx, -dz);
+        let dYaw = desiredYaw - talkingNpc.yaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        talkingNpc.yaw += dYaw * (1 - Math.exp(-10 * dt));
+      }
+      talkingNpc.speed = 0;
+      talkingNpc.obj.h.position.copy(talkingNpc.pos);
+      talkingNpc.obj.h.rotation.set(0, talkingNpc.yaw, 0, 'YXZ');
+      talkingNpc.obj.h.updateMatrixWorld(true);
+      animatePlayAvatarRig(talkingNpc.rig, dt, 0, true, false);
+    }
+    this.playNpcStates.forEach((st) => {
+      if (st === talkingNpc) return;
+      if (this.playHiddenObjIds.has(st.obj.id)) return;
+      animatePlayAvatarRig(st.rig, dt, 0, true, false);
+    });
+    this.syncPlayCameraAndAvatar(dt, 0, colliders);
+    this.emitPlayTelemetry(false, 0);
+  }
+
+  private hasNpcVisionLineOfSight(
+    eyeX: number,
+    eyeY: number,
+    eyeZ: number,
+    targetX: number,
+    targetY: number,
+    targetZ: number,
+    rayTargets: THREE.Object3D[]
+  ): boolean {
+    if (!rayTargets.length) return true;
+    const origin = new THREE.Vector3(eyeX, eyeY, eyeZ);
+    const dir = new THREE.Vector3(targetX - eyeX, targetY - eyeY, targetZ - eyeZ);
+    const dist = dir.length();
+    if (dist <= 0.25) return true;
+    dir.divideScalar(dist);
+    const ray = new THREE.Raycaster(origin, dir, 0.08, dist - 0.18);
+    const hits = ray.intersectObjects(rayTargets, true);
+    return hits.length === 0;
+  }
+
+  private moveNpcHorizWithSlide(
+    pos: THREE.Vector3,
+    dx: number,
+    dz: number,
+    rayTargets: THREE.Object3D[]
+  ): void {
+    const stepLen = Math.hypot(dx, dz);
+    if (stepLen <= 1e-6) return;
+    if (!rayTargets.length) {
+      pos.x += dx;
+      pos.z += dz;
+      return;
+    }
+    const checkBlocked = (vx: number, vz: number): boolean => {
+      const len = Math.hypot(vx, vz);
+      if (len <= 1e-6) return false;
+      const origin = new THREE.Vector3(pos.x, pos.y + 0.78, pos.z);
+      const dir = new THREE.Vector3(vx / len, 0, vz / len);
+      const ray = new THREE.Raycaster(origin, dir, 0.05, len + 0.34);
+      const hits = ray.intersectObjects(rayTargets, true);
+      return hits.length > 0;
+    };
+    if (!checkBlocked(dx, dz)) {
+      pos.x += dx;
+      pos.z += dz;
+      return;
+    }
+    if (Math.abs(dx) > 1e-5 && !checkBlocked(dx, 0)) {
+      pos.x += dx;
+    }
+    if (Math.abs(dz) > 1e-5 && !checkBlocked(0, dz)) {
+      pos.z += dz;
+    }
+  }
+
+  private stepPlayNpcs(
+    dt: number,
+    colliders: THREE.Object3D[],
+    surfaceZones: ReturnType<typeof collectPlaySurfaceZones>
+  ): { nearestInteractable: PlayNpcRuntimeState | null; endedFrame: boolean } {
+    let nearestInteractable: PlayNpcRuntimeState | null = null;
+    let bestDistSq = Infinity;
+    let endedFrame = false;
+
+    const npcRoots = new Set<THREE.Object3D>();
+    this.playNpcStates.forEach((n) => npcRoots.add(n.obj.h));
+    const rayTargets = colliders.filter((c) => !npcRoots.has(c));
+
+    this.playNpcStates.forEach((st) => {
+      if (endedFrame) return;
+      if (this.playHiddenObjIds.has(st.obj.id)) return;
+      const rtsOverride = this.playRtsUnits.find(
+        (u) => u.isSceneNpc && u.sceneObj?.id === st.obj.id && u.order !== 'idle'
+      );
+      if (rtsOverride) return;
+      const cfg = st.config;
+      st.chaseCooldown = Math.max(0, st.chaseCooldown - dt);
+
+      const toPlayerX = this.playBody.pos.x - st.pos.x;
+      const toPlayerZ = this.playBody.pos.z - st.pos.z;
+      const horizDistSq = toPlayerX * toPlayerX + toPlayerZ * toPlayerZ;
+      const horizDist = Math.sqrt(horizDistSq);
+      const vertDist = Math.abs(this.playBody.pos.y - st.pos.y);
+
+      const triggers = cfg.triggers || [];
+      const chaseTrigger = triggers.find(
+        (t) => t.enabled && t.kind === 'vision_chase'
+      );
+      const hasInteractiveTrigger = triggers.some(
+        (t) =>
+          t.enabled &&
+          (t.kind === 'info_trade' ||
+            (t.kind === 'shop' && (t.shopItems?.length ?? 0) > 0))
+      );
+
+      // Vision Cone detection -> Chase
+      if (chaseTrigger && st.chaseCooldown <= 0) {
+        const visionRange = clamp(chaseTrigger.visionRange ?? 6, 1.5, 35);
+        const halfFovRad = THREE.MathUtils.degToRad(
+          clamp(chaseTrigger.visionAngleDeg ?? 100, 15, 360) * 0.5
+        );
+        let seesPlayer = false;
+        if (horizDist <= visionRange && vertDist <= 2.8) {
+          let inCone = halfFovRad >= Math.PI * 0.995;
+          if (!inCone && horizDist > 1e-4) {
+            const fwdX = -Math.sin(st.yaw);
+            const fwdZ = -Math.cos(st.yaw);
+            const dot = (toPlayerX * fwdX + toPlayerZ * fwdZ) / horizDist;
+            const ang = Math.acos(clamp(dot, -1, 1));
+            inCone = ang <= halfFovRad;
+          } else if (horizDist <= 1e-4) {
+            inCone = true;
+          }
+          if (inCone) {
+            if (chaseTrigger.requireLineOfSight === false) {
+              seesPlayer = true;
+            } else {
+              seesPlayer = this.hasNpcVisionLineOfSight(
+                st.pos.x,
+                st.pos.y + 1.25,
+                st.pos.z,
+                this.playBody.pos.x,
+                this.playBody.pos.y + 0.95,
+                this.playBody.pos.z,
+                rayTargets
+              );
+            }
+          }
+        }
+        if (seesPlayer) {
+          if (!st.chasing) {
+            playGameChime('hurt');
+            this.callbacks.onToast(
+              'warning',
+              `👁️ ¡${st.obj.nombre} te vio y te persigue!`
+            );
+          }
+          st.chasing = true;
+          st.loseSightTimer = clamp(chaseTrigger.loseSightSec ?? 2.5, 0.4, 15);
+          st.lastSeenPos = this.playBody.pos.clone();
+        } else if (st.chasing) {
+          st.loseSightTimer = Math.max(0, st.loseSightTimer - dt);
+          if (st.loseSightTimer <= 0) {
+            st.chasing = false;
+            st.lastSeenPos = null;
+          }
+        }
+      } else {
+        st.chasing = false;
+        st.loseSightTimer = 0;
+        st.lastSeenPos = null;
+      }
+
+      const logicMode = this.playLogicNpcModes.get(st.obj.id);
+      if (logicMode) {
+        logicMode.cooldown = Math.max(0, logicMode.cooldown - dt);
+      }
+
+      const range = clamp(cfg.interactRange || 2.5, 1, 8);
+      const isLogicTalkNpc = this.isNpcUsedByLogic(st.obj);
+      if (
+        !st.chasing &&
+        logicMode?.mode !== 'chase' &&
+        (cfg.nodes.length > 0 || hasInteractiveTrigger || isLogicTalkNpc) &&
+        horizDistSq <= range * range &&
+        vertDist <= 2.1 &&
+        horizDistSq < bestDistSq
+      ) {
+        bestDistSq = horizDistSq;
+        nearestInteractable = st;
+      }
+
+      let moveSpeed = 0;
+      const shouldGreetPause =
+        !st.chasing &&
+        cfg.lookAtPlayer &&
+        horizDistSq <= Math.pow(Math.min(range + 0.3, 2.2), 2) &&
+        vertDist <= 1.8;
+
+      if (logicMode && (logicMode.mode === 'chase' || logicMode.mode === 'follow')) {
+        const dx = toPlayerX;
+        const dz = toPlayerZ;
+        const distToGoal = horizDist;
+        const stopDist = logicMode.mode === 'follow' ? 1.85 : 0.25;
+        if (distToGoal > stopDist) {
+          const stepDist = Math.min(distToGoal - (logicMode.mode === 'follow' ? 1.65 : 0), logicMode.speed * dt);
+          if (stepDist > 1e-4) {
+            const inv = 1 / distToGoal;
+            this.moveNpcHorizWithSlide(
+              st.pos,
+              dx * inv * stepDist,
+              dz * inv * stepDist,
+              rayTargets
+            );
+            const npcFloorY =
+              this.terrain.enabled && this.workspaceMode === '3d'
+                ? this.sampleTerrainWorldY(st.pos.x, st.pos.z)
+                : 0;
+            const groundY = sampleGroundSupportY(
+              st.pos.x,
+              st.pos.z,
+              Math.max(npcFloorY, st.pos.y) + 0.4,
+              1.2,
+              colliders,
+              DEFAULT_PLAY_CONFIG,
+              undefined,
+              undefined,
+              npcFloorY
+            );
+            if (this.terrain.enabled && this.workspaceMode === '3d') {
+              const targetGround = Math.max(npcFloorY, groundY ?? npcFloorY);
+              st.pos.y = THREE.MathUtils.lerp(st.pos.y, targetGround, Math.min(1, dt * 14));
+            } else if (groundY !== null && Math.abs(groundY - st.pos.y) <= 1.35) {
+              st.pos.y = THREE.MathUtils.lerp(st.pos.y, groundY, Math.min(1, dt * 14));
+            }
+            moveSpeed = logicMode.speed;
+          }
+        }
+        if (distToGoal > 1e-3) {
+          const desiredYaw = Math.atan2(-dx, -dz);
+          let dYaw = desiredYaw - st.yaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          st.yaw += dYaw * (1 - Math.exp(-12 * dt));
+        }
+        if (
+          logicMode.mode === 'chase' &&
+          logicMode.hurtOnTouch &&
+          logicMode.cooldown <= 0 &&
+          horizDist <= 0.78 &&
+          vertDist <= 1.65 &&
+          this.playDamageCooldown <= 0
+        ) {
+          logicMode.cooldown = 1.6;
+          const dmgRes = this.applyPlayDamage(
+            1,
+            'npc_chase',
+            colliders,
+            surfaceZones,
+            st.obj.nombre,
+            false,
+            logicMode.alertMessage
+          );
+          if (dmgRes === 'gameover') {
+            endedFrame = true;
+            return;
+          }
+        }
+      } else if (logicMode?.mode === 'idle') {
+        if (cfg.lookAtPlayer && horizDistSq <= Math.pow(range + 1.8, 2) && horizDistSq > 1e-4) {
+          const desiredYaw = Math.atan2(-toPlayerX, -toPlayerZ);
+          let dYaw = desiredYaw - st.yaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          st.yaw += dYaw * (1 - Math.exp(-9 * dt));
+        }
+      } else if (st.chasing && chaseTrigger) {
+        const chaseTarget = st.lastSeenPos ?? this.playBody.pos;
+        const dx = chaseTarget.x - st.pos.x;
+        const dz = chaseTarget.z - st.pos.z;
+        const distToGoal = Math.hypot(dx, dz);
+        const chaseSpd = clamp(chaseTrigger.chaseSpeed ?? 2.6, 0.5, 10);
+        if (distToGoal > 0.15) {
+          const stepDist = Math.min(distToGoal, chaseSpd * dt);
+          const inv = 1 / distToGoal;
+          this.moveNpcHorizWithSlide(
+            st.pos,
+            dx * inv * stepDist,
+            dz * inv * stepDist,
+            rayTargets
+          );
+          const npcChaseFloorY =
+            this.terrain.enabled && this.workspaceMode === '3d'
+              ? this.sampleTerrainWorldY(st.pos.x, st.pos.z)
+              : 0;
+          const groundY = sampleGroundSupportY(
+            st.pos.x,
+            st.pos.z,
+            Math.max(npcChaseFloorY, st.pos.y) + 0.4,
+            1.2,
+            colliders,
+            DEFAULT_PLAY_CONFIG,
+            undefined,
+            undefined,
+            npcChaseFloorY
+          );
+          if (this.terrain.enabled && this.workspaceMode === '3d') {
+            const targetGround = Math.max(npcChaseFloorY, groundY ?? npcChaseFloorY);
+            st.pos.y = THREE.MathUtils.lerp(st.pos.y, targetGround, Math.min(1, dt * 14));
+          } else if (groundY !== null && Math.abs(groundY - st.pos.y) <= 1.35) {
+            st.pos.y = THREE.MathUtils.lerp(st.pos.y, groundY, Math.min(1, dt * 14));
+          }
+          const desiredYaw = Math.atan2(-dx, -dz);
+          let dYaw = desiredYaw - st.yaw;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          st.yaw += dYaw * (1 - Math.exp(-12 * dt));
+          moveSpeed = chaseSpd;
+        }
+
+        // Touch / Capture player
+        if (horizDist <= 0.78 && vertDist <= 1.65 && this.playDamageCooldown <= 0) {
+          const dmg = Math.max(1, chaseTrigger.touchDamageLives ?? 1);
+          const respawnOnTouch = chaseTrigger.respawnOnTouch !== false;
+          const dmgRes = this.applyPlayDamage(
+            dmg,
+            'npc_chase',
+            colliders,
+            surfaceZones,
+            st.obj.nombre,
+            respawnOnTouch,
+            chaseTrigger.alertMessage
+          );
+          st.chasing = false;
+          st.loseSightTimer = 0;
+          st.lastSeenPos = null;
+          st.chaseCooldown = 2.0;
+          if (dmgRes === 'gameover') {
+            endedFrame = true;
+            return;
+          }
+          if (respawnOnTouch) {
+            const resetStart =
+              cfg.behaviorMode === 'patrol' && cfg.waypoints.length > 0
+                ? userToWorld(cfg.waypoints[0])
+                : new THREE.Vector3(st.obj.p.x, st.obj.p.z, -st.obj.p.y);
+            st.pos.copy(resetStart);
+            st.waypointIdx = cfg.behaviorMode === 'patrol' && cfg.waypoints.length >= 2 ? 1 : 0;
+            st.pingPongDir = 1;
+            st.pauseTimer = 0.5;
+          }
+        }
+      } else if (
+        cfg.behaviorMode === 'patrol' &&
+        cfg.waypoints.length >= 2 &&
+        !shouldGreetPause
+      ) {
+        if (st.pauseTimer > 0) {
+          st.pauseTimer = Math.max(0, st.pauseTimer - dt);
+        } else {
+          const target = userToWorld(
+            cfg.waypoints[clamp(st.waypointIdx, 0, cfg.waypoints.length - 1)]
+          );
+          const dx = target.x - st.pos.x;
+          const dy = target.y - st.pos.y;
+          const dz = target.z - st.pos.z;
+          const wpDist = Math.hypot(dx, dz);
+          const stepDist = cfg.speed * dt;
+          if (wpDist <= Math.max(0.06, stepDist)) {
+            st.pos.x = target.x;
+            st.pos.z = target.z;
+            st.pos.y = target.y;
+            st.pauseTimer = cfg.pauseSec;
+            if (cfg.loopMode === 'loop') {
+              st.waypointIdx = (st.waypointIdx + 1) % cfg.waypoints.length;
+            } else {
+              let nextIdx = st.waypointIdx + st.pingPongDir;
+              if (nextIdx >= cfg.waypoints.length) {
+                st.pingPongDir = -1;
+                nextIdx = Math.max(0, cfg.waypoints.length - 2);
+              } else if (nextIdx < 0) {
+                st.pingPongDir = 1;
+                nextIdx = Math.min(cfg.waypoints.length - 1, 1);
+              }
+              st.waypointIdx = nextIdx;
+            }
+          } else {
+            const inv = 1 / wpDist;
+            st.pos.x += dx * inv * stepDist;
+            st.pos.z += dz * inv * stepDist;
+            const targetY = st.pos.y + (dy / wpDist) * stepDist;
+            const npcPatrolFloorY =
+              this.terrain.enabled && this.workspaceMode === '3d'
+                ? this.sampleTerrainWorldY(st.pos.x, st.pos.z)
+                : 0;
+            const groundY = sampleGroundSupportY(
+              st.pos.x,
+              st.pos.z,
+              Math.max(npcPatrolFloorY, targetY),
+              1.05,
+              colliders,
+              DEFAULT_PLAY_CONFIG,
+              undefined,
+              undefined,
+              npcPatrolFloorY
+            );
+            if (this.terrain.enabled && this.workspaceMode === '3d') {
+              const targetGround = Math.max(npcPatrolFloorY, groundY ?? npcPatrolFloorY);
+              st.pos.y = THREE.MathUtils.lerp(st.pos.y, targetGround, Math.min(1, dt * 14));
+            } else if (
+              groundY !== null &&
+              Math.abs(groundY - targetY) <= 1.25
+            ) {
+              st.pos.y = THREE.MathUtils.lerp(st.pos.y, groundY, Math.min(1, dt * 14));
+            } else {
+              st.pos.y = targetY;
+            }
+            const desiredYaw = Math.atan2(-dx, -dz);
+            let dYaw = desiredYaw - st.yaw;
+            while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+            while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+            st.yaw += dYaw * (1 - Math.exp(-10 * dt));
+            moveSpeed = cfg.speed;
+          }
+        }
+      } else if (
+        cfg.lookAtPlayer &&
+        horizDistSq <= Math.pow(range + 1.8, 2) &&
+        horizDistSq > 1e-4 &&
+        vertDist <= 2.2
+      ) {
+        const desiredYaw = Math.atan2(-toPlayerX, -toPlayerZ);
+        let dYaw = desiredYaw - st.yaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        st.yaw += dYaw * (1 - Math.exp(-9 * dt));
+      }
+
+      st.speed = moveSpeed;
+      st.obj.h.position.copy(st.pos);
+      st.obj.h.rotation.set(0, st.yaw, 0, 'YXZ');
+      st.obj.h.updateMatrixWorld(true);
+      animatePlayAvatarRig(st.rig, dt, moveSpeed, true, false);
+
+      // Soft cylindrical separation so player does not walk through NPCs
+      const minSep = 0.56;
+      const sepHoriz = Math.hypot(
+        this.playBody.pos.x - st.pos.x,
+        this.playBody.pos.z - st.pos.z
+      );
+      if (
+        this.playVehiclePhase === 'none' &&
+        sepHoriz < minSep &&
+        this.playBody.pos.y < st.pos.y + 1.5 &&
+        this.playBody.pos.y + DEFAULT_PLAY_CONFIG.height > st.pos.y + 0.08
+      ) {
+        const push = minSep - sepHoriz;
+        if (sepHoriz > 1e-4) {
+          this.playBody.pos.x += ((this.playBody.pos.x - st.pos.x) / sepHoriz) * push;
+          this.playBody.pos.z += ((this.playBody.pos.z - st.pos.z) / sepHoriz) * push;
+        } else {
+          this.playBody.pos.z += minSep;
+        }
+      }
+    });
+
+    return { nearestInteractable, endedFrame };
+  }
+
+  private findNpcDialogueNode(
+    npc: ObjectNpcConfig,
+    nodeId: string
+  ) {
+    return npc.nodes.find((n) => n.id === nodeId) || null;
+  }
+
+  private buildNpcTradeViews(
+    obj: SceneObject,
+    npc: ObjectNpcConfig
+  ): PlayNpcTradeView[] {
+    const out: PlayNpcTradeView[] = [];
+    for (const trg of npc.triggers || []) {
+      if (!trg.enabled || trg.kind !== 'info_trade') continue;
+      const unlockedKey = `${obj.id}:${trg.id}`;
+      const unlocked =
+        trg.rememberUnlocked !== false && this.playNpcUnlockedTrades.has(unlockedKey);
+      const payKind: NpcPaymentKind = trg.paymentKind || 'coins';
+      const amt = Math.max(1, Math.round(trg.priceAmount ?? (payKind === 'item' ? 1 : 3)));
+      let paymentLabel = '';
+      let haveLabel = '';
+      let canAfford = false;
+
+      if (payKind === 'item') {
+        const reqName = (trg.requiredItemName || '').trim() || 'Objeto';
+        const count = this.countPlayInventoryItemByName(reqName);
+        paymentLabel = amt > 1 ? `${amt}× ${reqName}` : reqName;
+        haveLabel = count >= amt ? `En mochila: ${count}` : `Te falta (${count}/${amt})`;
+        canAfford = count >= amt;
+      } else {
+        const cur: CollectibleCurrency =
+          payKind === 'coins' ? 'coins' : payKind === 'var' ? 'var' : 'points';
+        const vName = (
+          trg.priceVarName ||
+          this.playHud.variables[0]?.name ||
+          ''
+        ).trim();
+        const have = this.getPlayCurrencyBalance(cur, vName);
+        paymentLabel = formatCollectiblePrice(amt, cur, vName);
+        haveLabel = `Tenés ${formatCollectiblePrice(have, cur, vName)}`;
+        canAfford = have >= amt;
+      }
+
+      out.push({
+        triggerId: trg.id,
+        label: trg.tradeLabel?.trim() || 'Pedir información',
+        offerText:
+          trg.offerText?.trim() ||
+          'Si querés la información, entregame lo que te pido.',
+        infoText:
+          trg.infoText?.trim() || 'Información secreta desbloqueada.',
+        paymentKind: payKind,
+        paymentLabel,
+        haveLabel,
+        canAfford: unlocked || canAfford,
+        unlocked,
+      });
+    }
+    return out;
+  }
+
+  private buildNpcShopViews(
+    obj: SceneObject,
+    npc: ObjectNpcConfig
+  ): PlayNpcShopView[] {
+    const out: PlayNpcShopView[] = [];
+    for (const trg of npc.triggers || []) {
+      if (!trg.enabled || trg.kind !== 'shop') continue;
+      const rawItems = trg.shopItems || [];
+      if (!rawItems.length) continue;
+      const items: PlayNpcShopItemView[] = rawItems.map((it) => {
+        const cur: CollectibleCurrency = it.currency || 'coins';
+        const vName = (
+          it.priceVarName ||
+          this.playHud.variables[0]?.name ||
+          ''
+        ).trim();
+        const price = Math.max(0, Math.round(it.price ?? 0));
+        const have = this.getPlayCurrencyBalance(cur, vName);
+        const stockCap = Math.max(0, Math.round(it.stock ?? 0));
+        const boughtCount =
+          this.playNpcShopPurchases.get(`${obj.id}:${trg.id}:${it.id}`) ?? 0;
+        const remainingStock =
+          stockCap > 0 ? Math.max(0, stockCap - boughtCount) : null;
+        const soldOut = remainingStock !== null && remainingStock <= 0;
+        return {
+          triggerId: trg.id,
+          itemId: it.id,
+          name: it.name,
+          kind: it.kind,
+          ...(it.description ? { description: it.description } : {}),
+          priceLabel:
+            price > 0 ? formatCollectiblePrice(price, cur, vName) : 'Gratis',
+          haveLabel: `Tenés ${formatCollectiblePrice(have, cur, vName)}`,
+          canAfford: !soldOut && have >= price,
+          remainingStock,
+          soldOut,
+        };
+      });
+      out.push({
+        triggerId: trg.id,
+        title: trg.shopTitle?.trim() || 'Tienda',
+        greeting:
+          trg.shopGreeting?.trim() ||
+          'Elegí el artículo que quieras comprar:',
+        items,
+      });
+    }
+    return out;
+  }
+
+  private buildNpcWalletView(): PlayNpcWalletView {
+    return {
+      coins: this.playCoinsCollected,
+      score: this.playScore,
+      lives: this.playModeState.lives,
+      maxLives: this.playModeState.maxLives,
+      variables: this.playHud.variables.map((v) => ({
+        name: v.name,
+        value: this.playVariables[v.name] ?? v.initialValue,
+      })),
+      inventoryNames: this.playInventory.map((it) =>
+        it.count > 1 ? `${it.name} ×${it.count}` : it.name
+      ),
+    };
+  }
+
+  private buildActiveDialogueView(): PlayNpcDialogueView | null {
+    if (!this.playActiveDialogue) return null;
+    const obj = this.objs.find((x) => x.id === this.playActiveDialogue!.npcObjId);
+    const npc = obj?.npc;
+    if (!obj || !npc?.enabled) return null;
+    const node =
+      (npc.nodes.length
+        ? this.findNpcDialogueNode(npc, this.playActiveDialogue.nodeId) || npc.nodes[0]
+        : null);
+    const rawChoices = node?.choices || [];
+    const choices: PlayNpcDialogueChoiceView[] = rawChoices.map((ch) => {
+      const reasons: string[] = [];
+      const reqKey = (ch.requiredKeyName || '').trim();
+      if (reqKey) {
+        const reqTok = this.normalizeKeyToken(reqKey);
+        const hasKey = this.playCollectedKeyNames.some(
+          (k) => this.normalizeKeyToken(k) === reqTok
+        );
+        if (!hasKey) reasons.push(`Requiere llave "${reqKey}"`);
+      }
+      const reqItem = (ch.requiredItemName || '').trim();
+      if (reqItem && this.countPlayInventoryItemByName(reqItem) < 1) {
+        reasons.push(`Requiere "${reqItem}"`);
+      }
+      const reqScore =
+        typeof ch.requiredScore === 'number' && Number.isFinite(ch.requiredScore)
+          ? Math.round(ch.requiredScore)
+          : 0;
+      if (reqScore > 0 && this.playScore < reqScore) {
+        reasons.push(`Requiere ${reqScore} pts`);
+      }
+      const badges: string[] = [];
+      if (typeof ch.rewardCoins === 'number' && ch.rewardCoins !== 0) {
+        const c = Math.round(ch.rewardCoins);
+        badges.push(`🪙 ${c > 0 ? `+${c}` : c}`);
+      }
+      if (typeof ch.rewardScore === 'number' && ch.rewardScore !== 0) {
+        const pts = Math.round(ch.rewardScore);
+        badges.push(`⭐ ${pts > 0 ? `+${pts}` : pts}`);
+      }
+      if (typeof ch.healLives === 'number' && ch.healLives !== 0) {
+        const lv = Math.round(ch.healLives);
+        badges.push(`❤️ ${lv > 0 ? `+${lv}` : lv}`);
+      }
+      if (ch.giveKeyName?.trim()) badges.push(`🔑 ${ch.giveKeyName.trim()}`);
+      if (ch.giveItemName?.trim()) badges.push(`📦 ${ch.giveItemName.trim()}`);
+      if (ch.actionKind === 'move_toggle') badges.push('🚪 Mover');
+      else if (ch.actionKind === 'show_hide') badges.push('👁️ Visib.');
+      else if (ch.actionKind === 'teleport') badges.push('⚡ Teletr.');
+      else if (ch.actionKind === 'win') badges.push('🏆 Ganar');
+      else if (ch.actionKind === 'restart_level') badges.push('↻ Reiniciar');
+      const locked = reasons.length > 0;
+      return {
+        id: ch.id,
+        label: ch.label,
+        locked,
+        ...(locked ? { lockReason: reasons.join(' · ') } : {}),
+        ...(badges.length ? { badges } : {}),
+      };
+    });
+    const hasNext = !!(
+      node &&
+      choices.length === 0 &&
+      node.nextNodeId &&
+      this.findNpcDialogueNode(npc, node.nextNodeId)
+    );
+    const trades = this.buildNpcTradeViews(obj, npc);
+    const shops = this.buildNpcShopViews(obj, npc);
+    const customRole = this.playActiveDialogue.role || npc.role || '';
+    const customText = this.playActiveDialogue.customText;
+    return {
+      npcObjId: obj.id,
+      npcName: obj.nombre,
+      ...(customRole ? { role: customRole } : {}),
+      nodeId: node?.id || 'root',
+      text: customText !== undefined ? customText : node?.text || '',
+      hasNext: customText !== undefined ? false : hasNext,
+      choices: customText !== undefined ? [] : choices,
+      ...(trades.length ? { trades } : {}),
+      ...(shops.length ? { shops } : {}),
+      ...(trades.length || shops.length ? { wallet: this.buildNpcWalletView() } : {}),
+      ...(this.playNpcLastActionNote
+        ? { lastActionNote: { ...this.playNpcLastActionNote } }
+        : {}),
+    };
+  }
+
+  private exitPointerLockSafely(): void {
+    if (
+      typeof document !== 'undefined' &&
+      this.renderer &&
+      document.pointerLockElement === this.renderer.domElement
+    ) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public startNpcDialogue(obj: SceneObject): boolean {
+    const hasInteractiveTrigger = !!obj.npc?.triggers?.some(
+      (t) =>
+        t.enabled &&
+        (t.kind === 'info_trade' ||
+          (t.kind === 'shop' && (t.shopItems?.length ?? 0) > 0))
+    );
+    if (
+      !this.playModeState.active ||
+      !obj.npc?.enabled
+    ) {
+      return false;
+    }
+    this.playLogicOpenedDialogue = false;
+    const logicNpcRes = this.firePlayLogicEvent('event_npc_talk', {
+      objId: obj.id,
+      objName: obj.nombre,
+    });
+    if (this.playLogicOpenedDialogue) {
+      this.playLogicOpenedDialogue = false;
+      this.emitPlayTelemetry(true, 0);
+      this.emitState();
+      return true;
+    }
+    const hasChoicesOrShop =
+      hasInteractiveTrigger ||
+      (obj.npc.nodes || []).some((n) => (n.choices?.length ?? 0) > 0);
+    if (logicNpcRes.fired && !hasChoicesOrShop && logicNpcRes.acted) {
+      this.emitPlayTelemetry(true, 0);
+      this.emitState();
+      return true;
+    }
+    if (!obj.npc.nodes.length && !hasInteractiveTrigger) {
+      return logicNpcRes.fired;
+    }
+    this.exitPointerLockSafely();
+    this.K = {};
+    this.orbitK = {};
+    this.lookDrag = null;
+    this.playJumpQueued = false;
+    this.playInteractQueued = false;
+    this.playNpcLastActionNote = null;
+    this.playActiveDialogue = {
+      npcObjId: obj.id,
+      npcName: obj.nombre,
+      role: obj.npc.role || '',
+      nodeId: obj.npc.nodes[0]?.id || 'root',
+    };
+    this.playModeState.activeDialogue = this.buildActiveDialogueView();
+    playGameChime('message');
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+    return true;
+  }
+
+  public executePlayNpcTrade(triggerId: string): void {
+    if (!this.playActiveDialogue) return;
+    const obj = this.objs.find((x) => x.id === this.playActiveDialogue!.npcObjId);
+    const npc = obj?.npc;
+    if (!obj || !npc?.enabled) return;
+    const trg = (npc.triggers || []).find(
+      (t) => t.enabled && t.kind === 'info_trade' && t.id === triggerId
+    );
+    if (!trg) return;
+
+    const unlockedKey = `${obj.id}:${trg.id}`;
+    if (trg.rememberUnlocked !== false && this.playNpcUnlockedTrades.has(unlockedKey)) {
+      this.playNpcLastActionNote = {
+        text: 'Ya desbloqueaste esta información.',
+        tone: 'info',
+      };
+      this.playModeState.activeDialogue = this.buildActiveDialogueView();
+      this.emitPlayTelemetry(true, 0);
+      this.emitState();
+      return;
+    }
+
+    const payKind: NpcPaymentKind = trg.paymentKind || 'coins';
+    const amt = Math.max(1, Math.round(trg.priceAmount ?? (payKind === 'item' ? 1 : 3)));
+
+    if (payKind === 'item') {
+      const reqName = (trg.requiredItemName || '').trim() || 'Objeto';
+      const count = this.countPlayInventoryItemByName(reqName);
+      if (count < amt) {
+        playGameChime('hurt');
+        this.playNpcLastActionNote = {
+          text: `Necesitás ${amt > 1 ? `${amt}× ` : ''}«${reqName}» en tu mochila.`,
+          tone: 'warning',
+        };
+        this.playModeState.activeDialogue = this.buildActiveDialogueView();
+        this.emitPlayTelemetry(true, 0);
+        this.emitState();
+        return;
+      }
+      if (trg.consumeItem !== false) {
+        this.consumePlayInventoryItemByName(reqName, amt);
+        this.callbacks.onToast(
+          'info',
+          `🎒 Entregaste ${amt > 1 ? `${amt}× ` : ''}«${reqName}»`
+        );
+      }
+    } else {
+      const cur: CollectibleCurrency =
+        payKind === 'coins' ? 'coins' : payKind === 'var' ? 'var' : 'points';
+      const vName = (
+        trg.priceVarName ||
+        this.playHud.variables[0]?.name ||
+        ''
+      ).trim();
+      const have = this.getPlayCurrencyBalance(cur, vName);
+      const priceLabel = formatCollectiblePrice(amt, cur, vName);
+      if (have < amt) {
+        playGameChime('hurt');
+        this.playNpcLastActionNote = {
+          text: `No te alcanza (${priceLabel}). Tenés ${formatCollectiblePrice(
+            have,
+            cur,
+            vName
+          )}.`,
+          tone: 'warning',
+        };
+        this.playModeState.activeDialogue = this.buildActiveDialogueView();
+        this.emitPlayTelemetry(true, 0);
+        this.emitState();
+        return;
+      }
+      this.deductPlayCurrency(cur, amt, vName);
+    }
+
+    if (trg.rememberUnlocked !== false) {
+      this.playNpcUnlockedTrades.add(unlockedKey);
+    }
+    const extraNotes: string[] = [];
+    if (typeof trg.rewardScore === 'number' && trg.rewardScore !== 0) {
+      const pts = Math.round(trg.rewardScore);
+      this.playScore += pts;
+      this.playModeState.score = this.playScore;
+      this.playModeState.hasScoreTriggers = true;
+      extraNotes.push(`${pts > 0 ? `+${pts}` : pts} pts`);
+    }
+    const rewardKey = (trg.rewardKeyName || '').trim();
+    if (rewardKey) {
+      this.playKeysCollected += 1;
+      this.playCollectedKeyNames.push(rewardKey);
+      this.playCollectedKeyEntries.push({
+        keyName: rewardKey,
+        objName: obj.nombre,
+        objId: obj.id,
+      });
+      this.addItemToPlayInventory({
+        name: rewardKey,
+        kind: 'key',
+        color: '#f59e0b',
+        pointsEach: 0,
+      });
+      this.playModeState.keysCollected = this.playKeysCollected;
+      this.playModeState.collectedKeys = [...this.playCollectedKeyNames];
+      this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+      extraNotes.push(`🔑 "${rewardKey}"`);
+    }
+    const tradeActionNote = this.runNpcWorldAction(
+      obj,
+      trg.worldActionKind,
+      trg.targetObjId,
+      trg.visibilityOp
+    );
+    if (tradeActionNote) extraNotes.push(tradeActionNote);
+
+    const infoText =
+      trg.infoText?.trim() || 'Información secreta desbloqueada.';
+    const combinedInfo = extraNotes.length
+      ? `${infoText} (${extraNotes.join(' · ')})`
+      : infoText;
+    this.playNpcLastActionNote = {
+      text: `💡 ${combinedInfo}`,
+      tone: 'success',
+    };
+    this.playActiveMessage = {
+      text: `💡 ${combinedInfo}`,
+      tone: 'success',
+      expiresAt: performance.now() + 5200,
+    };
+    this.playModeState.activeMessage = {
+      text: this.playActiveMessage.text,
+      tone: 'success',
+    };
+    playGameChime('score');
+    this.callbacks.onToast('success', `💡 ${combinedInfo}`);
+    this.playModeState.activeDialogue = this.buildActiveDialogueView();
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  private runNpcWorldAction(
+    sourceObj: SceneObject,
+    actionKind: NpcWorldActionKind | undefined,
+    targetObjId: string | null | undefined,
+    visibilityOp: TriggerVisibilityOp | undefined
+  ): string | null {
+    if (!actionKind || actionKind === 'none') return null;
+    if (
+      (actionKind === 'move_toggle' || actionKind === 'show_hide') &&
+      !targetObjId
+    ) {
+      return null;
+    }
+    const mountedPartIds = this.getActiveVehicleExcludedIds();
+    const colliders = collectPlayColliders(
+      this.objs,
+      this.playModeState.collideAllSolids,
+      this.playHiddenObjIds,
+      mountedPartIds
+    );
+    const surfaceZones = collectPlaySurfaceZones(this.objs, this.playHiddenObjIds);
+    const syntheticRule: ObjectTriggerRule = {
+      id: `npc_action_${Date.now()}`,
+      enabled: true,
+      event: 'interact',
+      action: actionKind,
+      targetObjId: targetObjId || null,
+      visibilityOp: visibilityOp || 'toggle',
+    };
+    this.executeTriggerRule(
+      { kind: 'obj', obj: sourceObj },
+      syntheticRule,
+      colliders,
+      surfaceZones
+    );
+    this.markShadowDirty();
+    if (actionKind === 'move_toggle') return '🚪 Objeto accionado';
+    if (actionKind === 'show_hide') return '👁️ Visibilidad cambiada';
+    if (actionKind === 'teleport') return '⚡ Teletransportado';
+    if (actionKind === 'win') return '🏆 ¡Victoria!';
+    if (actionKind === 'restart_level') return '↻ Nivel reiniciado';
+    return null;
+  }
+
+  public buyPlayNpcShopItem(triggerId: string, itemId: string): void {
+    if (!this.playActiveDialogue) return;
+    const obj = this.objs.find((x) => x.id === this.playActiveDialogue!.npcObjId);
+    const npc = obj?.npc;
+    if (!obj || !npc?.enabled) return;
+    const trg = (npc.triggers || []).find(
+      (t) => t.enabled && t.kind === 'shop' && t.id === triggerId
+    );
+    const item = trg?.shopItems?.find((it) => it.id === itemId);
+    if (!trg || !item) return;
+
+    const stockKey = `${obj.id}:${trg.id}:${item.id}`;
+    const boughtCount = this.playNpcShopPurchases.get(stockKey) ?? 0;
+    const stockCap = Math.max(0, Math.round(item.stock ?? 0));
+    if (stockCap > 0 && boughtCount >= stockCap) {
+      playGameChime('hurt');
+      this.playNpcLastActionNote = {
+        text: `«${item.name}» está agotado.`,
+        tone: 'warning',
+      };
+      this.playModeState.activeDialogue = this.buildActiveDialogueView();
+      this.emitPlayTelemetry(true, 0);
+      this.emitState();
+      return;
+    }
+
+    if (
+      item.kind === 'heal' &&
+      this.playModeState.lives >= this.playModeState.maxLives
+    ) {
+      playGameChime('message');
+      this.playNpcLastActionNote = {
+        text: 'Ya tenés todos tus corazones completos.',
+        tone: 'info',
+      };
+      this.playModeState.activeDialogue = this.buildActiveDialogueView();
+      this.emitPlayTelemetry(true, 0);
+      this.emitState();
+      return;
+    }
+
+    const cur: CollectibleCurrency = item.currency || 'coins';
+    const vName = (
+      item.priceVarName ||
+      this.playHud.variables[0]?.name ||
+      ''
+    ).trim();
+    const price = Math.max(0, Math.round(item.price ?? 0));
+    const have = this.getPlayCurrencyBalance(cur, vName);
+    const priceLabel = formatCollectiblePrice(price, cur, vName);
+    if (price > 0 && have < price) {
+      playGameChime('hurt');
+      this.playNpcLastActionNote = {
+        text: `Te faltan recursos para «${item.name}» (cuesta ${priceLabel}).`,
+        tone: 'warning',
+      };
+      this.playModeState.activeDialogue = this.buildActiveDialogueView();
+      this.emitPlayTelemetry(true, 0);
+      this.emitState();
+      return;
+    }
+
+    this.deductPlayCurrency(cur, price, vName);
+    this.playNpcShopPurchases.set(stockKey, boughtCount + 1);
+
+    let outcomeMsg = `🛍️ Compraste "${item.name}"`;
+    if (item.kind === 'key') {
+      const kName = (item.keyName || item.name || 'Llave').trim() || 'Llave';
+      this.playKeysCollected += 1;
+      this.playCollectedKeyNames.push(kName);
+      this.playCollectedKeyEntries.push({
+        keyName: kName,
+        objName: item.name,
+        objId: `${obj.id}:${item.id}`,
+      });
+      this.addItemToPlayInventory({
+        name: kName,
+        kind: 'key',
+        color: '#f59e0b',
+        pointsEach: 0,
+      });
+      this.playModeState.keysCollected = this.playKeysCollected;
+      this.playModeState.collectedKeys = [...this.playCollectedKeyNames];
+      this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+      outcomeMsg = `🔑 Compraste "${kName}" (guardada en mochila)`;
+    } else if (item.kind === 'heal') {
+      const healAmt = Math.max(1, Math.round(item.healLives ?? 1));
+      const prevLives = this.playModeState.lives;
+      this.playModeState.lives = Math.min(
+        this.playModeState.maxLives,
+        prevLives + healAmt
+      );
+      const gained = this.playModeState.lives - prevLives;
+      outcomeMsg = `❤️ ¡Recuperaste +${gained} ${
+        gained === 1 ? 'corazón' : 'corazones'
+      }!`;
+    } else if (item.kind === 'points') {
+      const pts = Math.round(item.pointsAmount ?? 25);
+      this.playScore += pts;
+      this.playModeState.score = this.playScore;
+      this.playModeState.hasScoreTriggers = true;
+      outcomeMsg = `⭐ ¡Sumaste +${pts} pts!`;
+    } else if (item.kind === 'var') {
+      const targetVar = (
+        item.varName ||
+        this.playHud.variables[0]?.name ||
+        ''
+      ).trim();
+      const delta = typeof item.varDelta === 'number' ? item.varDelta : 1;
+      if (targetVar) {
+        this.playVariables[targetVar] = (this.playVariables[targetVar] ?? 0) + delta;
+        this.playModeState.variables = this.buildPlayVariableViews();
+        outcomeMsg = `📊 ${targetVar}: ${delta >= 0 ? `+${delta}` : delta}`;
+      }
+    } else {
+      // 'item'
+      const ptsEach = Math.round(item.pointsAmount ?? 0);
+      this.addItemToPlayInventory({
+        name: item.name,
+        kind: 'custom',
+        color: '#a855f7',
+        pointsEach: ptsEach,
+      });
+      if (ptsEach !== 0) {
+        this.playScore += ptsEach;
+        this.playModeState.score = this.playScore;
+        this.playModeState.hasScoreTriggers = true;
+      }
+      this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+      outcomeMsg = `✨ Compraste "${item.name}" (en mochila)`;
+    }
+
+    const shopActionNote = this.runNpcWorldAction(
+      obj,
+      item.worldActionKind,
+      item.targetObjId,
+      item.visibilityOp
+    );
+    if (item.rewardMessage?.trim()) {
+      outcomeMsg = item.rewardMessage.trim();
+      this.playActiveMessage = {
+        text: outcomeMsg,
+        tone: 'success',
+        expiresAt: performance.now() + 4500,
+      };
+      this.playModeState.activeMessage = {
+        text: outcomeMsg,
+        tone: 'success',
+      };
+    } else if (shopActionNote) {
+      outcomeMsg = `${outcomeMsg} · ${shopActionNote}`;
+    }
+
+    soundEngine.playSfx(item.kind === 'key' ? 'pickup_key' : 'score');
+    this.playNpcLastActionNote = { text: outcomeMsg, tone: 'success' };
+    this.callbacks.onToast('success', outcomeMsg);
+    this.playModeState.activeDialogue = this.buildActiveDialogueView();
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  public advancePlayDialogue(): void {
+    if (!this.playActiveDialogue) return;
+    const obj = this.objs.find((x) => x.id === this.playActiveDialogue!.npcObjId);
+    const npc = obj?.npc;
+    if (!obj || !npc?.enabled || !npc.nodes.length) {
+      this.closePlayDialogue();
+      return;
+    }
+    const node =
+      this.findNpcDialogueNode(npc, this.playActiveDialogue.nodeId) || npc.nodes[0];
+    if ((node.choices || []).length > 0) return;
+    if (node.nextNodeId && this.findNpcDialogueNode(npc, node.nextNodeId)) {
+      this.playActiveDialogue.nodeId = node.nextNodeId;
+      this.playModeState.activeDialogue = this.buildActiveDialogueView();
+      playGameChime('message');
+      this.emitPlayTelemetry(true, 0);
+      this.emitState();
+      return;
+    }
+    this.closePlayDialogue();
+  }
+
+  public choosePlayDialogueOption(choiceId: string): void {
+    if (!this.playActiveDialogue) return;
+    const obj = this.objs.find((x) => x.id === this.playActiveDialogue!.npcObjId);
+    const npc = obj?.npc;
+    if (!obj || !npc?.enabled || !npc.nodes.length) {
+      this.closePlayDialogue();
+      return;
+    }
+    const node =
+      this.findNpcDialogueNode(npc, this.playActiveDialogue.nodeId) || npc.nodes[0];
+    const choice = (node.choices || []).find((c) => c.id === choiceId);
+    if (!choice) return;
+
+    const reqKey = (choice.requiredKeyName || '').trim();
+    if (reqKey) {
+      const reqTok = this.normalizeKeyToken(reqKey);
+      const keyIdx = this.playCollectedKeyNames.findIndex(
+        (k) => this.normalizeKeyToken(k) === reqTok
+      );
+      if (keyIdx < 0) {
+        playGameChime('hurt');
+        this.callbacks.onToast(
+          'warning',
+          `Necesitás "${reqKey}" para elegir esa opción.`
+        );
+        return;
+      }
+      if (choice.consumeKey) {
+        const consumed = this.playCollectedKeyEntries[keyIdx];
+        this.playCollectedKeyNames.splice(keyIdx, 1);
+        this.playCollectedKeyEntries.splice(keyIdx, 1);
+        if (consumed) {
+          this.consumeKeyFromPlayInventory(consumed.keyName, consumed.objName);
+        }
+        this.playModeState.collectedKeys = [...this.playCollectedKeyNames];
+        this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+        this.callbacks.onToast('info', `🔑 Entregaste "${reqKey}"`);
+      }
+    }
+
+    const reqItem = (choice.requiredItemName || '').trim();
+    if (reqItem && this.countPlayInventoryItemByName(reqItem) < 1) {
+      playGameChime('hurt');
+      this.callbacks.onToast(
+        'warning',
+        `Necesitás "${reqItem}" en tu mochila para elegir esa opción.`
+      );
+      return;
+    }
+
+    const reqScore =
+      typeof choice.requiredScore === 'number' && Number.isFinite(choice.requiredScore)
+        ? Math.round(choice.requiredScore)
+        : 0;
+    if (reqScore > 0 && this.playScore < reqScore) {
+      playGameChime('hurt');
+      this.callbacks.onToast(
+        'warning',
+        `Necesitás al menos ${reqScore} puntos para elegir esa opción.`
+      );
+      return;
+    }
+
+    const actionNotes: string[] = [];
+
+    if (typeof choice.rewardScore === 'number' && choice.rewardScore !== 0) {
+      const pts = Math.round(choice.rewardScore);
+      this.playScore += pts;
+      this.playModeState.score = this.playScore;
+      this.playModeState.hasScoreTriggers = true;
+      actionNotes.push(`⭐ ${pts >= 0 ? `+${pts}` : pts} pts`);
+      playGameChime('score');
+      this.callbacks.onToast(
+        pts >= 0 ? 'success' : 'warning',
+        `${pts >= 0 ? `+${pts}` : pts} ${Math.abs(pts) === 1 ? 'punto' : 'puntos'}`
+      );
+    }
+
+    if (typeof choice.rewardCoins === 'number' && choice.rewardCoins !== 0) {
+      const deltaCoins = Math.round(choice.rewardCoins);
+      this.playCoinsCollected = Math.max(0, this.playCoinsCollected + deltaCoins);
+      this.playModeState.coinsCollected = this.playCoinsCollected;
+      actionNotes.push(`🪙 ${deltaCoins > 0 ? `+${deltaCoins}` : deltaCoins}`);
+      playGameChime(deltaCoins > 0 ? 'score' : 'message');
+      this.callbacks.onToast(
+        deltaCoins > 0 ? 'success' : 'info',
+        `${deltaCoins > 0 ? `+${deltaCoins}` : deltaCoins} monedas`
+      );
+    }
+
+    if (typeof choice.healLives === 'number' && choice.healLives !== 0) {
+      const deltaLives = Math.round(choice.healLives);
+      if (deltaLives > 0) {
+        const prevLives = this.playModeState.lives;
+        this.playModeState.lives = Math.min(
+          this.playModeState.maxLives,
+          prevLives + deltaLives
+        );
+        const gained = this.playModeState.lives - prevLives;
+        actionNotes.push(`❤️ +${gained > 0 ? gained : deltaLives}`);
+        playGameChime('score');
+        this.callbacks.onToast(
+          'success',
+          gained > 0
+            ? `❤️ +${gained} ${gained === 1 ? 'corazón' : 'corazones'}`
+            : 'Corazones al máximo'
+        );
+      } else {
+        const mountedPartIds = this.getActiveVehicleExcludedIds();
+        const colliders = collectPlayColliders(
+          this.objs,
+          this.playModeState.collideAllSolids,
+          this.playHiddenObjIds,
+          mountedPartIds
+        );
+        const surfaceZones = collectPlaySurfaceZones(
+          this.objs,
+          this.playHiddenObjIds
+        );
+        const res = this.applyPlayDamage(
+          Math.abs(deltaLives),
+          'hazard',
+          colliders,
+          surfaceZones,
+          obj.nombre
+        );
+        actionNotes.push(`❤️ ${deltaLives}`);
+        if (res === 'gameover') {
+          this.closePlayDialogue();
+          return;
+        }
+      }
+    }
+
+    const giveKey = (choice.giveKeyName || '').trim();
+    if (giveKey) {
+      this.playKeysCollected += 1;
+      this.playCollectedKeyNames.push(giveKey);
+      this.playCollectedKeyEntries.push({
+        keyName: giveKey,
+        objName: obj.nombre,
+        objId: obj.id,
+      });
+      this.addItemToPlayInventory({
+        name: giveKey,
+        kind: 'key',
+        color: '#f59e0b',
+        pointsEach: 0,
+      });
+      this.playModeState.keysCollected = this.playKeysCollected;
+      this.playModeState.collectedKeys = [...this.playCollectedKeyNames];
+      this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+      actionNotes.push(`🔑 "${giveKey}"`);
+      playGameChime('score');
+      this.callbacks.onToast('success', `🔑 Recibiste "${giveKey}"`);
+    }
+
+    const giveItem = (choice.giveItemName || '').trim();
+    if (giveItem) {
+      this.addItemToPlayInventory({
+        name: giveItem,
+        kind: 'custom',
+        color: '#a855f7',
+        pointsEach: 0,
+      });
+      this.playModeState.inventory = this.cloneInventoryList(this.playInventory);
+      actionNotes.push(`📦 "${giveItem}"`);
+      playGameChime('score');
+      this.callbacks.onToast('success', `📦 Recibiste "${giveItem}"`);
+    }
+
+    const varName = (choice.varName || '').trim();
+    if (varName) {
+      const delta = typeof choice.varDelta === 'number' ? choice.varDelta : 1;
+      this.playVariables[varName] = (this.playVariables[varName] ?? 0) + delta;
+      this.playModeState.variables = this.buildPlayVariableViews();
+    }
+
+    if (choice.messageText?.trim()) {
+      this.playActiveMessage = {
+        text: choice.messageText.trim(),
+        tone: 'info',
+        expiresAt: performance.now() + 4200,
+      };
+      this.playModeState.activeMessage = {
+        text: this.playActiveMessage.text,
+        tone: this.playActiveMessage.tone,
+      };
+    }
+
+    const endsPlay =
+      choice.actionKind === 'win' || choice.actionKind === 'restart_level';
+    if (endsPlay) {
+      this.closePlayDialogue();
+      this.runNpcWorldAction(
+        obj,
+        choice.actionKind,
+        choice.targetObjId,
+        choice.visibilityOp
+      );
+      return;
+    }
+    const worldNote = this.runNpcWorldAction(
+      obj,
+      choice.actionKind,
+      choice.targetObjId,
+      choice.visibilityOp
+    );
+    if (worldNote) actionNotes.push(worldNote);
+
+    if (actionNotes.length > 0) {
+      this.playNpcLastActionNote = {
+        text: actionNotes.join(' · '),
+        tone: 'success',
+      };
+    }
+
+    if (choice.nextNodeId && this.findNpcDialogueNode(npc, choice.nextNodeId)) {
+      this.playActiveDialogue.nodeId = choice.nextNodeId;
+      this.playModeState.activeDialogue = this.buildActiveDialogueView();
+      playGameChime('message');
+      this.emitPlayTelemetry(true, 0);
+      this.emitState();
+      return;
+    }
+
+    this.closePlayDialogue();
+  }
+
+  public closePlayDialogue(): void {
+    if (!this.playActiveDialogue && !this.playModeState.activeDialogue) return;
+    this.playActiveDialogue = null;
+    this.playModeState.activeDialogue = null;
+    this.playNpcLastActionNote = null;
+    this.K = {};
+    this.orbitK = {};
+    this.lookDrag = null;
+    this.playJumpQueued = false;
+    this.playInteractQueued = false;
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  public setSelectedVehicle(config: ObjectVehicleConfig | null): void {
+    if (!this.sel) return;
+    if (this.sel.tipo === 'Punto' || this.sel.tipo === 'Segmento') return;
+    const norm = normalizeVehicleConfig(config);
+    this.sel.vehicle = norm;
+    if (norm?.enabled) {
+      this.sel.dyn = false;
+      this.sel.climbable = false;
+      this.sel.hazard = false;
+      this.sel.col = true;
+    }
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setSelectedTriggerZone(enabled: boolean): void {
+    if (!this.sel) return;
+    this.setObjectTriggerZoneByUid(this.uidOf(this.sel), enabled);
+  }
+
+  public setObjectTriggerZoneByUid(uid: number, enabled: boolean): void {
+    const o = this.objs.find((x) => this.uidOf(x) === uid);
+    if (!o || o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+    o.isTriggerZone = enabled;
+    if (enabled) {
+      o.col = false;
+      o.dyn = false;
+      o.climbable = false;
+      o.castShadow = false;
+    }
+    const hasMtl =
+      o.tipo === 'Malla' && !!(o.mesh && this.meshLib[o.mesh]?.mtl);
+    this.paint(o, !hasMtl);
+    this.syncObjectShadowFlags(o);
+    this.refreshLightingAndSunRays();
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setSelectedTriggers(triggers: ObjectTriggerRule[]): void {
+    if (!this.sel) return;
+    this.setObjectTriggersByUid(this.uidOf(this.sel), triggers);
+  }
+
+  public setObjectTriggersByUid(
+    uid: number,
+    triggers: ObjectTriggerRule[]
+  ): void {
+    const o = this.objs.find((x) => this.uidOf(x) === uid);
+    if (!o || o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+    o.triggers = normalizeObjectTriggers(triggers);
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setSelectedMotionPreset(presetId: string): void {
+    if (!this.sel) return;
+    this.setObjectMotionPresetByUid(this.uidOf(this.sel), presetId);
+  }
+
+  public setObjectMotionPresetByUid(uid: number, presetId: string): void {
+    const o = this.objs.find((x) => this.uidOf(x) === uid);
+    if (!o || o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+    const preset = OBJECT_MOTION_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    if (this.motionPreviewUid === uid) {
+      this.stopObjMotionPreview();
+    }
+    this.ap(o);
+    o.motion = normalizeObjectMotionConfig(preset.apply(o));
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setSelectedMotion(motion: ObjectMotionConfig | null): void {
+    if (!this.sel) return;
+    this.setObjectMotionByUid(this.uidOf(this.sel), motion);
+  }
+
+  public setObjectMotionByUid(
+    uid: number,
+    motion: ObjectMotionConfig | null
+  ): void {
+    const o = this.objs.find((x) => this.uidOf(x) === uid);
+    if (!o || o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+    const normalized = normalizeObjectMotionConfig(motion);
+    if (!normalized && this.motionPreviewUid === uid) {
+      this.stopObjMotionPreview();
+      this.ap(o);
+    }
+    o.motion = normalized;
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public captureObjMotionKeyframe(slotId?: string): void {
+    if (!this.sel) return;
+    if (this.sel.tipo === 'Punto' || this.sel.tipo === 'Segmento') return;
+    const o = this.sel;
+    if (this.motionPreviewUid === this.uidOf(o)) {
+      this.stopObjMotionPreview();
+    }
+    const existing =
+      o.motion && o.motion.mode === 'keyframes'
+        ? cloneObjectMotionConfig(o.motion)!
+        : {
+            mode: 'keyframes' as const,
+            startMode: 'auto' as const,
+            loop: 'pingpong' as const,
+            durationSec: 1.8,
+            keyframes: [] as ObjectMotionKeyframe[],
+          };
+    const list = existing.keyframes ? [...existing.keyframes] : [];
+    const pose = {
+      p: {
+        x: Math.round(o.p.x * 1e4) / 1e4,
+        y: Math.round(o.p.y * 1e4) / 1e4,
+        z: Math.round(o.p.z * 1e4) / 1e4,
+      },
+      gi: Math.round((o.gi || 0) * 100) / 100,
+      inc: Math.round((o.inc || 0) * 100) / 100,
+      roll: Math.round((o.roll || 0) * 100) / 100,
+    };
+    if (slotId) {
+      const idx = list.findIndex((k) => k.id === slotId);
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], ...pose };
+      } else {
+        list.push({ id: slotId, label: `Pose ${slotId}`, ...pose });
+      }
+    } else {
+      if (list.length >= 12) return;
+      const used = new Set(list.map((k) => k.id));
+      let nextId = '';
+      for (let code = 65; code <= 90; code++) {
+        const letter = String.fromCharCode(code);
+        if (!used.has(letter)) {
+          nextId = letter;
+          break;
+        }
+      }
+      if (!nextId) nextId = String(list.length + 1);
+      list.push({ id: nextId, label: `Pose ${nextId}`, ...pose });
+    }
+    o.motion = normalizeObjectMotionConfig({
+      ...existing,
+      mode: 'keyframes',
+      keyframes: list,
+    });
+    this.dirty = true;
+    this.commit();
+    this.emitState();
+  }
+
+  public goToObjMotionKeyframe(kfId: string): void {
+    if (!this.sel || this.bl(this.sel)) return;
+    const o = this.sel;
+    const kf = o.motion?.keyframes?.find((k) => k.id === kfId);
+    if (!kf) return;
+    if (this.motionPreviewUid === this.uidOf(o)) {
+      this.stopObjMotionPreview();
+    }
+    o.p = { ...kf.p };
+    o.gi = kf.gi;
+    o.inc = kf.inc;
+    o.roll = kf.roll;
+    this.ap(o);
+    this.refreshLightingAndSunRays();
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public deleteObjMotionKeyframe(kfId: string): void {
+    const o = this.sel;
+    const motion = o?.motion;
+    if (!o || !motion || motion.mode !== 'keyframes') return;
+    if (this.motionPreviewUid === this.uidOf(o)) {
+      this.stopObjMotionPreview();
+    }
+    const nextKfs = (motion.keyframes || []).filter((k) => k.id !== kfId);
+    o.motion =
+      nextKfs.length > 0
+        ? normalizeObjectMotionConfig({ ...motion, keyframes: nextKfs })
+        : null;
+    this.ap(o);
+    this.dirty = true;
+    this.commit();
+    this.emitState();
+  }
+
+  public toggleObjMotionPreview(uid?: number): void {
+    if (this.playModeState.active) return;
+    const targetObj =
+      uid !== undefined ? this.getObjectByUid(uid) : this.sel;
+    if (!targetObj || !targetObj.motion || targetObj.motion.mode === 'none') {
+      this.stopObjMotionPreview(true);
+      return;
+    }
+    const targetUid = this.uidOf(targetObj);
+    if (this.motionPreviewUid === targetUid) {
+      this.stopObjMotionPreview(true);
+      return;
+    }
+    this.stopObjMotionPreview(false);
+    this.stopGroupMotionPreview(false);
+    this.motionPreviewUid = targetUid;
+    this.motionPreviewRuntime = {
+      active: true,
+      direction: 1,
+      elapsed: 0,
+      done: false,
+    };
+    this.needsRender = true;
+    this.emitState();
+  }
+
+  public stopObjMotionPreview(emit = false): void {
+    if (this.motionPreviewUid === null) return;
+    const prevUid = this.motionPreviewUid;
+    this.motionPreviewUid = null;
+    this.motionPreviewRuntime = null;
+    const prevObj = this.objs.find((x) => this.uidOf(x) === prevUid);
+    if (prevObj) {
+      this.ap(prevObj);
+    }
+    this.needsRender = true;
+    if (emit) this.emitState();
+  }
+
+  public setGroupCollectible(config: ObjectCollectibleConfig | null): void {
+    if (!this.selG) return;
+    this.setGroupCollectibleById(this.selG.id, config);
+  }
+
+  public setGroupCollectibleById(
+    gid: number,
+    config: ObjectCollectibleConfig | null
+  ): void {
+    const g = this.grupos.find((x) => x.id === gid);
+    if (!g) return;
+    const norm = normalizeCollectibleConfig(config);
+    g.collectible = norm;
+    if (norm) {
+      const isVeh = !!g.vehicle?.enabled;
+      this.miembros(g).forEach((o) => {
+        if (o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+        if (!isVeh && !o.vehicle?.enabled) o.col = false;
+        o.dyn = false;
+        o.climbable = false;
+        o.hazard = false;
+      });
+    }
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setGroupVehicle(config: ObjectVehicleConfig | null): void {
+    if (!this.selG) return;
+    const norm = normalizeVehicleConfig(config);
+    if (norm?.enabled && !norm.seatOffset) {
+      norm.seatOffset = getDefaultSeatOffsetUser(norm.kind);
+    }
+    this.selG.vehicle = norm;
+    if (norm?.enabled) {
+      this.miembros(this.selG).forEach((o) => {
+        if (o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+        o.col = true;
+        o.dyn = false;
+        o.climbable = false;
+        o.hazard = false;
+      });
+    }
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setGroupTriggerZone(enabled: boolean): void {
+    if (!this.selG) return;
+    this.setGroupTriggerZoneById(this.selG.id, enabled);
+  }
+
+  public setGroupTriggerZoneById(gid: number, enabled: boolean): void {
+    const g = this.grupos.find((x) => x.id === gid);
+    if (!g) return;
+    g.isTriggerZone = enabled;
+    this.miembros(g).forEach((o) => {
+      if (o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+      if (enabled) {
+        o.col = false;
+        o.dyn = false;
+        o.climbable = false;
+        o.castShadow = false;
+      }
+      const hasMtl =
+        o.tipo === 'Malla' && !!(o.mesh && this.meshLib[o.mesh]?.mtl);
+      this.paint(o, !hasMtl);
+      this.syncObjectShadowFlags(o);
+    });
+    this.refreshLightingAndSunRays();
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setGroupTriggers(triggers: ObjectTriggerRule[]): void {
+    if (!this.selG) return;
+    this.setGroupTriggersById(this.selG.id, triggers);
+  }
+
+  public setGroupTriggersById(
+    gid: number,
+    triggers: ObjectTriggerRule[]
+  ): void {
+    const g = this.grupos.find((x) => x.id === gid);
+    if (!g) return;
+    g.triggers = normalizeObjectTriggers(triggers);
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setGroupMotionPreset(presetId: string): void {
+    if (!this.selG) return;
+    this.setGroupMotionPresetById(this.selG.id, presetId);
+  }
+
+  public setGroupMotionPresetById(gid: number, presetId: string): void {
+    const g = this.grupos.find((x) => x.id === gid);
+    if (!g) return;
+    const ms = this.miembros(g);
+    if (!ms.length) return;
+    const preset = OBJECT_MOTION_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    if (this.motionPreviewGroupId === g.id) {
+      this.stopGroupMotionPreview();
+    }
+    ms.forEach((o) => this.ap(o));
+    const summary = this.summarizeObjectSet(ms);
+    g.motion = normalizeObjectMotionConfig(
+      preset.apply({
+        p: summary.center,
+        gi: g.gi ?? 0,
+        inc: g.inc ?? 0,
+        roll: 0,
+      })
+    );
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setGroupMotion(motion: ObjectMotionConfig | null): void {
+    if (!this.selG) return;
+    this.setGroupMotionById(this.selG.id, motion);
+  }
+
+  public setGroupMotionById(
+    gid: number,
+    motion: ObjectMotionConfig | null
+  ): void {
+    const g = this.grupos.find((x) => x.id === gid);
+    if (!g) return;
+    const normalized = normalizeObjectMotionConfig(motion);
+    if (!normalized && this.motionPreviewGroupId === g.id) {
+      this.stopGroupMotionPreview();
+      this.miembros(g).forEach((o) => this.ap(o));
+    }
+    g.motion = normalized;
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public captureGroupMotionKeyframe(slotId?: string): void {
+    if (!this.selG) return;
+    const g = this.selG;
+    const ms = this.miembros(g);
+    if (!ms.length) return;
+    if (this.motionPreviewGroupId === g.id) {
+      this.stopGroupMotionPreview();
+    }
+    ms.forEach((o) => this.ap(o));
+    const summary = this.summarizeObjectSet(ms);
+    const existing =
+      g.motion && g.motion.mode === 'keyframes'
+        ? cloneObjectMotionConfig(g.motion)!
+        : {
+            mode: 'keyframes' as const,
+            startMode: 'auto' as const,
+            loop: 'pingpong' as const,
+            durationSec: 1.8,
+            keyframes: [] as ObjectMotionKeyframe[],
+          };
+    const list = existing.keyframes ? [...existing.keyframes] : [];
+    const pose = {
+      p: {
+        x: Math.round(summary.center.x * 1e4) / 1e4,
+        y: Math.round(summary.center.y * 1e4) / 1e4,
+        z: Math.round(summary.center.z * 1e4) / 1e4,
+      },
+      gi: Math.round((g.gi ?? 0) * 100) / 100,
+      inc: Math.round((g.inc ?? 0) * 100) / 100,
+      roll: 0,
+    };
+    if (slotId) {
+      const idx = list.findIndex((k) => k.id === slotId);
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], ...pose };
+      } else {
+        list.push({ id: slotId, label: `Pose ${slotId}`, ...pose });
+      }
+    } else {
+      if (list.length >= 12) return;
+      const used = new Set(list.map((k) => k.id));
+      let nextId = '';
+      for (let code = 65; code <= 90; code++) {
+        const letter = String.fromCharCode(code);
+        if (!used.has(letter)) {
+          nextId = letter;
+          break;
+        }
+      }
+      if (!nextId) nextId = String(list.length + 1);
+      list.push({ id: nextId, label: `Pose ${nextId}`, ...pose });
+    }
+    g.motion = normalizeObjectMotionConfig({
+      ...existing,
+      mode: 'keyframes',
+      keyframes: list,
+    });
+    this.dirty = true;
+    this.commit();
+    this.emitState();
+  }
+
+  public goToGroupMotionKeyframe(kfId: string): void {
+    if (!this.selG) return;
+    const g = this.selG;
+    const ms = this.miembros(g);
+    if (!ms.length || g.lk || ms.some((o) => o.lk)) return;
+    const kf = g.motion?.keyframes?.find((k) => k.id === kfId);
+    if (!kf) return;
+    if (this.motionPreviewGroupId === g.id) {
+      this.stopGroupMotionPreview();
+    }
+    ms.forEach((o) => this.ap(o));
+    const summary = this.summarizeObjectSet(ms);
+    const deg = Math.PI / 180;
+    const qOld = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler((g.inc ?? 0) * deg, (g.gi ?? 0) * deg, 0, 'YXZ')
+    );
+    const qNew = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(kf.inc * deg, kf.gi * deg, (kf.roll || 0) * deg, 'YXZ')
+    );
+    const qDelta = qNew.clone().multiply(qOld.clone().invert());
+    const oldG0 = new THREE.Vector3(
+      summary.center.x,
+      summary.center.z,
+      -summary.center.y
+    );
+    const shiftX = kf.p.x - summary.center.x;
+    const shiftY = kf.p.y - summary.center.y;
+    const shiftZ = kf.p.z - summary.center.z;
+    ms.forEach((o) => {
+      const nextPose = rotateUserPoseAroundPivot(
+        o.p,
+        o.gi,
+        o.inc,
+        o.roll || 0,
+        oldG0,
+        qDelta
+      );
+      o.p = {
+        x: Math.round((nextPose.p.x + shiftX) * 1e6) / 1e6,
+        y: Math.round((nextPose.p.y + shiftY) * 1e6) / 1e6,
+        z: Math.round((nextPose.p.z + shiftZ) * 1e6) / 1e6,
+      };
+      o.gi = nextPose.gi;
+      o.inc = nextPose.inc;
+      o.roll = nextPose.roll;
+      this.ap(o);
+    });
+    g.gi = kf.gi;
+    g.inc = kf.inc;
+    this.refreshLightingAndSunRays();
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public deleteGroupMotionKeyframe(kfId: string): void {
+    const g = this.selG;
+    const motion = g?.motion;
+    if (!g || !motion || motion.mode !== 'keyframes') return;
+    if (this.motionPreviewGroupId === g.id) {
+      this.stopGroupMotionPreview();
+    }
+    const nextKfs = (motion.keyframes || []).filter((k) => k.id !== kfId);
+    g.motion =
+      nextKfs.length > 0
+        ? normalizeObjectMotionConfig({ ...motion, keyframes: nextKfs })
+        : null;
+    this.miembros(g).forEach((o) => this.ap(o));
+    this.dirty = true;
+    this.commit();
+    this.emitState();
+  }
+
+  public toggleGroupMotionPreview(gid?: number): void {
+    if (this.playModeState.active) return;
+    const targetGroup =
+      gid !== undefined
+        ? this.grupos.find((g) => g.id === gid) || null
+        : this.selG;
+    const ms = targetGroup ? this.miembros(targetGroup) : [];
+    if (
+      !targetGroup ||
+      !ms.length ||
+      !targetGroup.motion ||
+      targetGroup.motion.mode === 'none'
+    ) {
+      this.stopGroupMotionPreview(true);
+      return;
+    }
+    if (this.motionPreviewGroupId === targetGroup.id) {
+      this.stopGroupMotionPreview(true);
+      return;
+    }
+    this.stopObjMotionPreview(false);
+    this.stopGroupMotionPreview(false);
+    ms.forEach((o) => this.ap(o));
+    const rest = buildGroupMotionRestPose(targetGroup, ms);
+    if (!rest) return;
+    this.motionPreviewGroupId = targetGroup.id;
+    this.motionPreviewGroupRest = rest;
+    this.motionPreviewRuntime = {
+      active: true,
+      direction: 1,
+      elapsed: 0,
+      done: false,
+    };
+    this.needsRender = true;
+    this.emitState();
+  }
+
+  public stopGroupMotionPreview(emit = false): void {
+    if (this.motionPreviewGroupId === null) return;
+    const prevId = this.motionPreviewGroupId;
+    this.motionPreviewGroupId = null;
+    this.motionPreviewGroupRest = null;
+    this.motionPreviewRuntime = null;
+    const prevGrp = this.grupos.find((g) => g.id === prevId);
+    if (prevGrp) {
+      this.miembros(prevGrp).forEach((o) => this.ap(o));
+    }
+    this.needsRender = true;
+    if (emit) this.emitState();
+  }
+
+  public setSelectedPhysics(patch: { mass?: number; bounce?: number }): void {
+    if (!this.sel) return;
+    if (typeof patch.mass === 'number' && Number.isFinite(patch.mass)) {
+      this.sel.mass = clamp(patch.mass, 0.2, 50);
+    }
+    if (typeof patch.bounce === 'number' && Number.isFinite(patch.bounce)) {
+      this.sel.bounce = clamp(patch.bounce, 0, 0.9);
+    }
     this.dirty = true;
     this.scheduleCommit();
     this.emitState();
@@ -6193,6 +20050,51 @@ export class SceneEngine {
   public setGroupCollision(col: boolean): void {
     if (!this.selG) return;
     this.miembros(this.selG).forEach((o) => (o.col = col));
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setGroupDynamic(dyn: boolean): void {
+    if (!this.selG) return;
+    this.miembros(this.selG).forEach((o) => {
+      if (o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+      o.dyn = dyn;
+      if (dyn) {
+        o.climbable = false;
+        o.col = true;
+        if (typeof o.mass !== 'number') o.mass = 1;
+        if (typeof o.bounce !== 'number') {
+          o.bounce = o.tipo === 'Esfera' ? 0.45 : 0.15;
+        }
+      }
+    });
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setGroupClimbable(climbable: boolean): void {
+    if (!this.selG) return;
+    this.miembros(this.selG).forEach((o) => {
+      if (o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+      o.climbable = climbable;
+      if (climbable) {
+        o.dyn = false;
+        o.col = true;
+      }
+    });
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setGroupHazard(hazard: boolean): void {
+    if (!this.selG) return;
+    this.miembros(this.selG).forEach((o) => {
+      if (o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+      o.hazard = hazard;
+    });
     this.dirty = true;
     this.scheduleCommit();
     this.emitState();
@@ -6598,6 +20500,54 @@ export class SceneEngine {
     this.emitState();
   }
 
+  public setMarkedDynamic(dyn: boolean): void {
+    const ms = this.getMarkedObjects();
+    if (!ms.length) return;
+    ms.forEach((o) => {
+      if (o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+      o.dyn = dyn;
+      if (dyn) {
+        o.climbable = false;
+        o.col = true;
+        if (typeof o.mass !== 'number') o.mass = 1;
+        if (typeof o.bounce !== 'number') {
+          o.bounce = o.tipo === 'Esfera' ? 0.45 : 0.15;
+        }
+      }
+    });
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setMarkedClimbable(climbable: boolean): void {
+    const ms = this.getMarkedObjects();
+    if (!ms.length) return;
+    ms.forEach((o) => {
+      if (o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+      o.climbable = climbable;
+      if (climbable) {
+        o.dyn = false;
+        o.col = true;
+      }
+    });
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setMarkedHazard(hazard: boolean): void {
+    const ms = this.getMarkedObjects();
+    if (!ms.length) return;
+    ms.forEach((o) => {
+      if (o.tipo === 'Punto' || o.tipo === 'Segmento') return;
+      o.hazard = hazard;
+    });
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
   public setMarkedShadow(enabled: boolean): void {
     const ms = this.getMarkedObjects();
     if (!ms.length) return;
@@ -6795,6 +20745,7 @@ export class SceneEngine {
       const ids = Object.keys(this.imgLib);
       if (o.tex && o.tex.k === 'img') return false;
       if (ids.length) {
+        o.surfaceEffect = 'none';
         o.tex = {
           k: 'img',
           img: ids[ids.length - 1],
@@ -6804,6 +20755,7 @@ export class SceneEngine {
           iw: o.d.x,
           ih: o.d.y,
         };
+        this.paint(o, true);
         this.ap(o);
         this.scheduleCommit();
         this.emitState();
@@ -6812,6 +20764,7 @@ export class SceneEngine {
       return true; // Caller should prompt file picker
     }
     const prev = o.tex && o.tex.k === 'pat' ? o.tex : null;
+    o.surfaceEffect = 'none';
     o.tex = {
       k: 'pat',
       n: mode,
@@ -6821,6 +20774,7 @@ export class SceneEngine {
       ix: prev ? prev.ix : 0,
       iy: prev ? prev.iy : 0,
     };
+    this.paint(o, true);
     this.ap(o);
     this.scheduleCommit();
     this.emitState();
@@ -6858,6 +20812,7 @@ export class SceneEngine {
       const src = await imageFileToResizedDataUrl(f);
       const id = `i${++this.imgc}`;
       await this.nuevaImg(id, src, f.name);
+      o.surfaceEffect = 'none';
       o.tex = {
         k: 'img',
         img: id,
@@ -6867,6 +20822,7 @@ export class SceneEngine {
         iw: o.d.x,
         ih: o.d.y,
       };
+      this.paint(o, true);
       this.ap(o);
       this.scheduleCommit();
       this.emitState();
@@ -6883,11 +20839,26 @@ export class SceneEngine {
         this.imgLib[id].w = el.naturalWidth;
         this.imgLib[id].h = el.naturalHeight;
         this.objs.forEach((o) => {
+          let touched = false;
           if (o.tex && o.tex.k === 'img' && o.tex.img === id) {
             o.tx = '';
             this.ap(o);
+            touched = true;
+          }
+          if (
+            o.pbr &&
+            (o.pbr.albedoMap === id ||
+              o.pbr.normalMap === id ||
+              o.pbr.roughnessMap === id ||
+              o.pbr.metalnessMap === id ||
+              o.pbr.aoMap === id)
+          ) {
+            this.paint(o, !touched);
           }
         });
+        if (this.terrain.textureImageId === id) {
+          this.refreshTerrainMaterial();
+        }
         res(id);
       };
       el.onerror = () => res(id);
@@ -6897,12 +20868,31 @@ export class SceneEngine {
 
   private imgsUsadas(): Record<string, { src: string; name: string }> {
     const r: Record<string, { src: string; name: string }> = {};
-    this.objs.forEach((o) => {
-      const id = o.tex && o.tex.k === 'img' ? o.tex.img : null;
+    const collectImgId = (id: string | null | undefined) => {
       if (id && this.imgLib[id]) {
         r[id] = { src: this.imgLib[id].src, name: this.imgLib[id].name };
       }
+    };
+    const collectObj = (o: { tex?: TextureConfig | null; pbr?: PbrMaterialConfig | null }) => {
+      if (o.tex && o.tex.k === 'img') collectImgId(o.tex.img);
+      if (o.pbr) {
+        collectImgId(o.pbr.albedoMap);
+        collectImgId(o.pbr.normalMap);
+        collectImgId(o.pbr.roughnessMap);
+        collectImgId(o.pbr.metalnessMap);
+        collectImgId(o.pbr.aoMap);
+      }
+    };
+    this.objs.forEach((o) => collectObj(o));
+    this.levels.forEach((lv, idx) => {
+      if (idx === this.activeLevelIndex && this.workspaceMode === '3d') return;
+      lv.scene.objs.forEach((o) => collectObj(o));
     });
+    this.sheets.forEach((sh, idx) => {
+      if (idx === this.activeSheetIndex && this.workspaceMode === '2d') return;
+      sh.scene.objs.forEach((o) => collectObj(o));
+    });
+    collectImgId(this.terrain.textureImageId);
     return r;
   }
 
@@ -7085,6 +21075,7 @@ export class SceneEngine {
         opacity: o.opacity,
         shininess: o.shininess,
         specularColor: o.specularColor,
+        surfaceEffect: o.surfaceEffect || 'none',
         showDims: o.showDims,
         castShadow: o.castShadow,
         col: o.col,
@@ -7135,6 +21126,7 @@ export class SceneEngine {
       opacity: o.opacity,
       shininess: o.shininess,
       specularColor: o.specularColor,
+      surfaceEffect: o.surfaceEffect || 'none',
       showDims: o.showDims,
       castShadow: o.castShadow,
       col: o.col,
@@ -7166,6 +21158,7 @@ export class SceneEngine {
           opacity: o.opacity,
           shininess: o.shininess,
           specularColor: o.specularColor,
+          surfaceEffect: o.surfaceEffect || 'none',
           showDims: o.showDims,
           castShadow: o.castShadow,
           col: o.col,
@@ -7219,6 +21212,7 @@ export class SceneEngine {
         opacity: o.opacity,
         shininess: o.shininess,
         specularColor: o.specularColor,
+        surfaceEffect: o.surfaceEffect || 'none',
         showDims: o.showDims,
         castShadow: o.castShadow,
         col: o.col,
@@ -7327,6 +21321,8 @@ export class SceneEngine {
     if (this.meshEditGroup) this.meshEditGroup.visible = false;
     this.disposeGroupChildren(this.meshEditGizmoGroup);
     if (this.meshEditGizmoGroup) this.meshEditGizmoGroup.visible = false;
+    this.disposeGroupChildren(this.meshEditDrawPreviewGroup);
+    if (this.meshEditDrawPreviewGroup) this.meshEditDrawPreviewGroup.visible = false;
     this.meshEditGizmoHandles = [];
     this.meshEditGizmoSig = '';
     this.hoveredMeshEditGizmoKey = null;
@@ -7337,6 +21333,8 @@ export class SceneEngine {
       this.meshEdit.vertIndices = [];
       this.meshEdit.selVertInstanced = null;
       this.meshEdit.selVertIndices = [];
+      this.meshEdit.drawEdgeStart = null;
+      this.meshEdit.drawEdgeHover = null;
     }
   }
 
@@ -7360,17 +21358,24 @@ export class SceneEngine {
       this.callbacks.onToast('warning', 'Seleccioná un cuerpo 3D desbloqueado para editarlo.');
       return false;
     }
+    if (targetObj.npc?.enabled) {
+      this.callbacks.onToast(
+        'info',
+        'Las personas (NPC) se configuran desde el panel Persona / Diálogo.'
+      );
+      return false;
+    }
     const targetUid = this.uidOf(targetObj);
     if (this.meshEdit && this.meshEdit.uid === targetUid) return true;
     if (this.meshEdit) this.exitMeshEditMode(true);
+    this.stopObjMotionPreview();
 
     const poly = this.getObjectPolyhedron(targetUid);
-    if (!poly || poly.faces.length < 4 || poly.verts.length < 4) {
+    if (!poly || poly.faces.length < 1 || poly.verts.length < 3) {
       this.callbacks.onToast('warning', 'Este objeto no admite edición de nodos en 3D.');
       return false;
     }
 
-    if (this.M !== 'o') this.setCameraMode('o');
     this.pendingPlacement = null;
     this.cancelSegmentMode();
     this.terminarMedicion();
@@ -7401,6 +21406,9 @@ export class SceneEngine {
       hoveredVert: null,
       hoveredEdge: null,
       hoveredFace: null,
+      drawEdgeMode: false,
+      drawEdgeStart: null,
+      drawEdgeHover: null,
       pickMesh: null,
       triToFace: [],
       vertInstanced: null,
@@ -7502,8 +21510,13 @@ export class SceneEngine {
 
   public setMeshEditSubMode(mode: MeshEditSubMode): void {
     const me = this.meshEdit;
-    if (!me || me.subMode === mode) return;
+    if (!me) return;
+    const changed = me.subMode !== mode || me.drawEdgeMode;
+    if (!changed) return;
     me.subMode = mode;
+    me.drawEdgeMode = false;
+    me.drawEdgeStart = null;
+    me.drawEdgeHover = null;
     me.hoveredVert = null;
     me.hoveredEdge = null;
     me.hoveredFace = null;
@@ -7774,6 +21787,23 @@ export class SceneEngine {
     allEdges.renderOrder = 935;
     grp.add(allEdges);
 
+    // 2b. Highlight open boundary edges (missing face borders) in rose/coral
+    const boundaryEdgeKeys = findOpenBoundaryEdgeKeys(me.poly);
+    if (boundaryEdgeKeys.length > 0) {
+      const boundaryLine = new THREE.LineSegments(
+        buildEditEdgeSubsetGeometry(me.poly, boundaryEdgeKeys, tr),
+        new THREE.LineBasicMaterial({
+          color: 0xf43f5e,
+          transparent: true,
+          opacity: 0.92,
+          depthTest: false,
+          depthWrite: false,
+        })
+      );
+      boundaryLine.renderOrder = 939;
+      grp.add(boundaryLine);
+    }
+
     // 3. Hovered & selected face overlays
     if (
       me.subMode === 'face' &&
@@ -7913,6 +21943,7 @@ export class SceneEngine {
     grp.visible = true;
     this.refreshMeshEditOverlayScales();
     this.refreshMeshEditGizmo();
+    this.refreshMeshEditDrawPreview();
   }
 
   private refreshMeshEditOverlayScales(): void {
@@ -7970,7 +22001,7 @@ export class SceneEngine {
 
   private refreshMeshEditGizmo(): void {
     const me = this.meshEdit;
-    if (!me || !this.meshEditGizmoGroup) {
+    if (!me || !this.meshEditGizmoGroup || me.drawEdgeMode) {
       if (this.meshEditGizmoGroup) this.meshEditGizmoGroup.visible = false;
       return;
     }
@@ -8044,9 +22075,249 @@ export class SceneEngine {
     );
   }
 
+  private refreshMeshEditDrawPreview(): void {
+    const grp = this.meshEditDrawPreviewGroup;
+    const me = this.meshEdit;
+    if (!grp) return;
+    this.disposeGroupChildren(grp);
+    if (!me || !me.drawEdgeMode) {
+      grp.visible = false;
+      return;
+    }
+
+    const addMarker = (pt: THREE.Vector3, colorHex: number, mult = 1.0) => {
+      const dist = Math.max(0.05, this.camera.position.distanceTo(pt));
+      const r = clamp(dist * 0.012, 0.01, 0.25) * mult;
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(r, 12, 10),
+        new THREE.MeshBasicMaterial({
+          color: colorHex,
+          depthTest: false,
+          depthWrite: false,
+        })
+      );
+      mesh.position.copy(pt);
+      mesh.renderOrder = 955;
+      grp.add(mesh);
+    };
+
+    if (me.drawEdgeStart) {
+      addMarker(me.drawEdgeStart.pointWorld, 0x10b981, 1.35);
+    }
+    if (me.drawEdgeHover) {
+      addMarker(me.drawEdgeHover.pointWorld, 0x34d399, 1.15);
+    }
+    if (me.drawEdgeStart && me.drawEdgeHover) {
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        me.drawEdgeStart.pointWorld,
+        me.drawEdgeHover.pointWorld,
+      ]);
+      const line = new THREE.Line(
+        geo,
+        new THREE.LineBasicMaterial({
+          color: 0x34d399,
+          depthTest: false,
+          depthWrite: false,
+        })
+      );
+      line.renderOrder = 954;
+      grp.add(line);
+    }
+    grp.visible = grp.children.length > 0;
+  }
+
+  private pickMeshEditDrawTarget(
+    e: PointerEvent
+  ):
+    | { kind: 'vertex'; vertIdx: number; pointWorld: THREE.Vector3 }
+    | {
+        kind: 'edge';
+        u: number;
+        v: number;
+        t: number;
+        key: string;
+        pointWorld: THREE.Vector3;
+      }
+    | null {
+    const me = this.meshEdit;
+    if (!me || !this.renderer) return null;
+    this.ptr(e);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    let frontHit: THREE.Intersection | null = null;
+    if (me.pickMesh) {
+      me.pickMesh.updateMatrixWorld(true);
+      const hits = this.ray.intersectObject(me.pickMesh, false);
+      if (hits.length) frontHit = hits[0];
+    }
+    const maxCamDist =
+      !(me.xray || me.o.wf) && frontHit
+        ? frontHit.distance + Math.max(0.05, frontHit.distance * 0.03)
+        : null;
+
+    const vi = pickMeshEditVertexScreen(
+      e.clientX,
+      e.clientY,
+      rect,
+      this.camera,
+      me.poly,
+      me.tr,
+      maxCamDist,
+      16
+    );
+    if (vi !== null && me.poly.verts[vi]) {
+      return {
+        kind: 'vertex',
+        vertIdx: vi,
+        pointWorld: polyVertToWorld(me.poly.verts[vi], me.tr),
+      };
+    }
+
+    const edgeHit = pickMeshEditEdgeScreenWithT(
+      e.clientX,
+      e.clientY,
+      rect,
+      this.camera,
+      me.poly,
+      me.tr,
+      maxCamDist,
+      14
+    );
+    if (!edgeHit) return null;
+
+    let t = edgeHit.t;
+    if (t <= 0.06 && me.poly.verts[edgeHit.u]) {
+      return {
+        kind: 'vertex',
+        vertIdx: edgeHit.u,
+        pointWorld: polyVertToWorld(me.poly.verts[edgeHit.u], me.tr),
+      };
+    }
+    if (t >= 0.94 && me.poly.verts[edgeHit.v]) {
+      return {
+        kind: 'vertex',
+        vertIdx: edgeHit.v,
+        pointWorld: polyVertToWorld(me.poly.verts[edgeHit.v], me.tr),
+      };
+    }
+    if (Math.abs(t - 0.5) < 0.05) {
+      t = 0.5;
+    }
+    const pa = polyVertToWorld(me.poly.verts[edgeHit.u], me.tr);
+    const pb = polyVertToWorld(me.poly.verts[edgeHit.v], me.tr);
+    const ptW = pa.lerp(pb, t);
+    return {
+      kind: 'edge',
+      u: edgeHit.u,
+      v: edgeHit.v,
+      t,
+      key: edgeHit.key,
+      pointWorld: ptW,
+    };
+  }
+
+  private handleMeshEditDrawEdgeClick(e: PointerEvent): void {
+    const me = this.meshEdit;
+    if (!me) return;
+    const hit = this.pickMeshEditDrawTarget(e);
+    if (!hit) {
+      if (me.drawEdgeStart) {
+        me.drawEdgeStart = null;
+        this.refreshMeshEditDrawPreview();
+        this.needsRender = true;
+        this.emitState();
+      }
+      return;
+    }
+
+    if (!me.drawEdgeStart) {
+      me.drawEdgeStart = hit;
+      this.refreshMeshEditDrawPreview();
+      this.needsRender = true;
+      this.emitState();
+      return;
+    }
+
+    const start = me.drawEdgeStart;
+    if (start.kind === 'vertex' && hit.kind === 'vertex' && start.vertIdx === hit.vertIdx) {
+      this.callbacks.onToast('info', 'Elegí otro vértice o punto en otra arista.');
+      return;
+    }
+    if (start.kind === 'edge' && hit.kind === 'edge' && canonicalEdgeKey(start.u, start.v) === canonicalEdgeKey(hit.u, hit.v)) {
+      this.callbacks.onToast('info', 'Elegí un punto en otra arista o vértice.');
+      return;
+    }
+
+    const prevPoly = clonePolyhedron(me.poly);
+    let workPoly = clonePolyhedron(me.poly);
+    let vA: number;
+    if (start.kind === 'vertex') {
+      vA = start.vertIdx;
+    } else {
+      const spA = splitPolyEdgeAtT(workPoly, start.u, start.v, start.t);
+      workPoly = spA.poly;
+      vA = spA.vertIdx;
+    }
+
+    let vB: number;
+    if (hit.kind === 'vertex') {
+      vB = hit.vertIdx;
+    } else {
+      const spB = splitPolyEdgeAtT(workPoly, hit.u, hit.v, hit.t);
+      workPoly = spB.poly;
+      vB = spB.vertIdx;
+    }
+
+    const res = connectVerticesWithEdge(workPoly, vA, vB);
+    if (!res.poly) {
+      this.callbacks.onToast(
+        'warning',
+        res.reason ||
+          'Para dibujar una arista, ambos puntos deben pertenecer a una misma cara o hueco.'
+      );
+      me.drawEdgeStart = null;
+      this.refreshMeshEditDrawPreview();
+      this.needsRender = true;
+      this.emitState();
+      return;
+    }
+
+    this.pushMeshEditUndoSnapshot(prevPoly);
+    me.poly = res.poly;
+    me.drawEdgeStart = null;
+    me.drawEdgeHover = null;
+    me.selectedVerts.clear();
+    me.selectedEdges.clear();
+    me.selectedFaces.clear();
+    if (res.edgeKey) {
+      me.subMode = 'edge';
+      me.selectedEdges.add(res.edgeKey);
+    }
+    this.pruneMeshEditSelections();
+    this.syncObjectGeometryDuringMeshEdit(true);
+    this.refreshMeshEditVisuals(true);
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+    this.callbacks.onToast(
+      'success',
+      res.filledPartialHole
+        ? 'Arista trazada sobre el hueco. Podés seguir dibujando o usar «Cerrar huecos».'
+        : 'Arista dibujada y cara dividida.'
+    );
+  }
+
   private handleMeshEditPointerMove(e: PointerEvent): void {
     const me = this.meshEdit;
     if (!me || !this.renderer) return;
+
+    if (me.drawEdgeMode) {
+      const hitTarget = this.pickMeshEditDrawTarget(e);
+      me.drawEdgeHover = hitTarget;
+      this.renderer.domElement.style.cursor = 'crosshair';
+      this.refreshMeshEditDrawPreview();
+      this.needsRender = true;
+      return;
+    }
 
     const hitGizmo = this.pickMeshEditGizmoHandle(e);
     const nextGKey = hitGizmo ? hitGizmo.key : null;
@@ -8132,6 +22403,11 @@ export class SceneEngine {
   private handleMeshEditClickSelect(e: PointerEvent, additive: boolean): void {
     const me = this.meshEdit;
     if (!me || !this.renderer) return;
+
+    if (me.drawEdgeMode) {
+      this.handleMeshEditDrawEdgeClick(e);
+      return;
+    }
 
     this.ptr(e);
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -8622,6 +22898,41 @@ export class SceneEngine {
     return true;
   }
 
+  public deleteSelectedMeshEditFaces(): boolean {
+    const me = this.meshEdit;
+    if (!me) return false;
+    if (me.subMode !== 'face' || me.selectedFaces.size === 0) {
+      this.callbacks.onToast('info', 'Seleccioná una o más caras para borrar.');
+      return false;
+    }
+    const res = deletePolyhedronFaces(me.poly, me.selectedFaces);
+    if (!res.poly) {
+      this.callbacks.onToast(
+        'warning',
+        res.reason || 'No se pudieron borrar las caras seleccionadas.'
+      );
+      return false;
+    }
+    this.pushMeshEditUndoSnapshot(me.poly);
+    me.poly = res.poly;
+    me.selectedVerts.clear();
+    me.selectedEdges.clear();
+    me.selectedFaces.clear();
+    this.pruneMeshEditSelections();
+    this.syncObjectGeometryDuringMeshEdit(true);
+    this.refreshMeshEditVisuals(true);
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+    this.callbacks.onToast(
+      'success',
+      res.deletedCount === 1
+        ? `Se borró 1 cara. Quedan ${me.poly.faces.length} caras.`
+        : `Se borraron ${res.deletedCount} caras. Quedan ${me.poly.faces.length} caras.`
+    );
+    return true;
+  }
+
   public mergeCoplanarMeshEditFaces(): boolean {
     const me = this.meshEdit;
     if (!me) return false;
@@ -8689,6 +23000,188 @@ export class SceneEngine {
     this.dirty = true;
     this.planAutoSave();
     this.emitState();
+    return true;
+  }
+
+  public cancelMeshEditDrawEdgeIfAny(): boolean {
+    const me = this.meshEdit;
+    if (!me || !me.drawEdgeMode) return false;
+    if (me.drawEdgeStart) {
+      me.drawEdgeStart = null;
+      this.refreshMeshEditDrawPreview();
+      this.needsRender = true;
+      this.emitState();
+      return true;
+    }
+    me.drawEdgeMode = false;
+    me.drawEdgeHover = null;
+    if (this.renderer) this.renderer.domElement.style.cursor = '';
+    this.refreshMeshEditVisuals(false);
+    this.needsRender = true;
+    this.emitState();
+    return true;
+  }
+
+  public toggleMeshEditDrawEdge(force?: boolean): boolean {
+    const me = this.meshEdit;
+    if (!me) return false;
+    const next = force ?? !me.drawEdgeMode;
+    me.drawEdgeMode = next;
+    me.drawEdgeStart = null;
+    me.drawEdgeHover = null;
+    if (next) {
+      me.hoveredVert = null;
+      me.hoveredEdge = null;
+      me.hoveredFace = null;
+      this.hoveredMeshEditGizmoKey = null;
+    } else if (this.renderer) {
+      this.renderer.domElement.style.cursor = '';
+    }
+    this.refreshMeshEditVisuals(false);
+    this.needsRender = true;
+    this.emitState();
+    return next;
+  }
+
+  public createMeshEditFace(): boolean {
+    const me = this.meshEdit;
+    if (!me) return false;
+    let res: { poly: PolyhedronData | null; newFaceIdx: number; reason?: string };
+
+    if (me.subMode === 'vertex') {
+      if (me.selectedVerts.size === 2) {
+        return this.connectMeshEditEdge();
+      }
+      res = createFaceFromVertices(me.poly, [...me.selectedVerts]);
+    } else if (me.subMode === 'edge') {
+      res = createFaceFromEdges(me.poly, [...me.selectedEdges]);
+    } else {
+      const fill = fillPolyhedronHoles(me.poly);
+      if (!fill.poly) {
+        this.callbacks.onToast(
+          'info',
+          'Seleccioná 3+ vértices (o 2+ aristas) para crear una cara, o usá «Cerrar huecos».'
+        );
+        return false;
+      }
+      this.pushMeshEditUndoSnapshot(me.poly);
+      me.poly = fill.poly;
+      me.selectedVerts.clear();
+      me.selectedEdges.clear();
+      me.selectedFaces.clear();
+      this.pruneMeshEditSelections();
+      this.syncObjectGeometryDuringMeshEdit(true);
+      this.refreshMeshEditVisuals(true);
+      this.dirty = true;
+      this.planAutoSave();
+      this.emitState();
+      this.callbacks.onToast(
+        'success',
+        fill.addedCount === 1
+          ? 'Se añadió 1 cara cerrando el hueco.'
+          : `Se añadieron ${fill.addedCount} caras cerrando huecos.`
+      );
+      return true;
+    }
+
+    if (!res.poly) {
+      this.callbacks.onToast('info', res.reason || 'No se pudo crear la cara.');
+      return false;
+    }
+
+    this.pushMeshEditUndoSnapshot(me.poly);
+    me.poly = res.poly;
+    me.selectedVerts.clear();
+    me.selectedEdges.clear();
+    me.selectedFaces.clear();
+    if (res.newFaceIdx >= 0) {
+      me.subMode = 'face';
+      me.selectedFaces.add(res.newFaceIdx);
+    }
+    this.pruneMeshEditSelections();
+    this.syncObjectGeometryDuringMeshEdit(true);
+    this.refreshMeshEditVisuals(true);
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+    this.callbacks.onToast(
+      'success',
+      `Cara añadida (${me.poly.faces.length} caras en total).`
+    );
+    return true;
+  }
+
+  public connectMeshEditEdge(): boolean {
+    const me = this.meshEdit;
+    if (!me) return false;
+    if (me.subMode !== 'vertex' || me.selectedVerts.size !== 2) {
+      this.callbacks.onToast(
+        'info',
+        'Elegí exactamente 2 vértices para conectar con una arista, o activá «Dibujar arista».'
+      );
+      return false;
+    }
+    const [vA, vB] = [...me.selectedVerts];
+    const res = connectVerticesWithEdge(me.poly, vA, vB);
+    if (!res.poly) {
+      this.callbacks.onToast('warning', res.reason || 'No se pudo trazar la arista.');
+      return false;
+    }
+    this.pushMeshEditUndoSnapshot(me.poly);
+    me.poly = res.poly;
+    me.selectedVerts.clear();
+    me.selectedEdges.clear();
+    me.selectedFaces.clear();
+    if (res.edgeKey) {
+      me.subMode = 'edge';
+      me.selectedEdges.add(res.edgeKey);
+    }
+    this.pruneMeshEditSelections();
+    this.syncObjectGeometryDuringMeshEdit(true);
+    this.refreshMeshEditVisuals(true);
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+    this.callbacks.onToast(
+      'success',
+      res.filledPartialHole
+        ? 'Arista trazada sobre el hueco. Podés seguir trazando o usar «Cerrar huecos».'
+        : 'Arista conectada y cara dividida.'
+    );
+    return true;
+  }
+
+  public fillMeshEditHoles(): boolean {
+    const me = this.meshEdit;
+    if (!me) return false;
+    const prefVerts =
+      me.subMode === 'vertex' && me.selectedVerts.size > 0
+        ? me.selectedVerts
+        : me.subMode === 'edge' && me.selectedEdges.size > 0
+        ? new Set(this.getImpliedMeshEditVertices())
+        : undefined;
+    const res = fillPolyhedronHoles(me.poly, prefVerts);
+    if (!res.poly) {
+      this.callbacks.onToast('info', res.reason || 'La figura no tiene huecos abiertos.');
+      return false;
+    }
+    this.pushMeshEditUndoSnapshot(me.poly);
+    me.poly = res.poly;
+    me.selectedVerts.clear();
+    me.selectedEdges.clear();
+    me.selectedFaces.clear();
+    this.pruneMeshEditSelections();
+    this.syncObjectGeometryDuringMeshEdit(true);
+    this.refreshMeshEditVisuals(true);
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+    this.callbacks.onToast(
+      'success',
+      res.addedCount === 1
+        ? 'Se cerró 1 hueco y se restauró la cara.'
+        : `Se añadieron ${res.addedCount} caras cerrando huecos.`
+    );
     return true;
   }
 
@@ -8803,6 +23296,30 @@ export class SceneEngine {
           : `${me.selectedFaces.size} caras · ${fmt(totalArea, 2)} m²`;
     }
 
+    const boundaryKeys = findOpenBoundaryEdgeKeys(me.poly);
+    const openLoops = findOpenBoundaryLoops(me.poly);
+    const edgeVertsSet = new Set<number>();
+    if (me.subMode === 'edge') {
+      me.selectedEdges.forEach((k) => {
+        const pair = parseEdgeKey(k);
+        if (pair) {
+          edgeVertsSet.add(pair[0]);
+          edgeVertsSet.add(pair[1]);
+        }
+      });
+    }
+    const canCreateFace =
+      (me.subMode === 'vertex' && me.selectedVerts.size >= 3) ||
+      (me.subMode === 'edge' && edgeVertsSet.size >= 3) ||
+      (me.subMode === 'face' && openLoops.length > 0);
+    const canConnectEdge =
+      me.subMode === 'vertex' &&
+      me.selectedVerts.size === 2 &&
+      (() => {
+        const [vA, vB] = [...me.selectedVerts];
+        return canConnectVerticesWithEdge(me.poly, vA, vB);
+      })();
+
     return {
       active: true,
       uid: me.uid,
@@ -8819,8 +23336,19 @@ export class SceneEngine {
       canDissolve:
         me.subMode === 'vertex' &&
         me.selectedVerts.size > 0 &&
+        me.poly.faces.length >= 4 &&
         usedVerts.size - me.selectedVerts.size >= 4,
-      canMergeCoplanar: me.poly.faces.length > 4,
+      canDeleteFaces:
+        me.subMode === 'face' &&
+        me.selectedFaces.size > 0 &&
+        me.poly.faces.length - me.selectedFaces.size >= 1,
+      canMergeCoplanar: me.poly.faces.length > 1,
+      canCreateFace,
+      canConnectEdge,
+      openHoleCount: openLoops.length,
+      boundaryEdgeCount: boundaryKeys.length,
+      drawEdgeMode: me.drawEdgeMode,
+      drawEdgeHasStart: me.drawEdgeStart !== null,
       canUndoEdit: me.undoStack.length > 0,
       canRedoEdit: me.redoStack.length > 0,
       dirty: me.dirty,
@@ -9432,8 +23960,10 @@ export class SceneEngine {
   public startRelocateMeasureVertex(id: string, vIdx: 0 | 1 | 2): void {
     const m = this.measurements.find((x) => x.id === id);
     if (!m) return;
-    if (this.M !== 'o') this.setCameraMode('o');
     if (this.pendingPlacement) this.pendingPlacement = null;
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
     if (this.segmentMode) this.cancelSegmentMode();
     if (this.measureMode) this.terminarMedicion();
     this.selectMeasure(id, vIdx);
@@ -9902,6 +24432,7 @@ export class SceneEngine {
   private emitMeasureLabels(): void {
     if (!this.renderer) return;
     const r = this.renderer.domElement.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
     const all = this.measurePreview
       ? [...this.measurements, this.measurePreview]
       : this.measurements;
@@ -9938,9 +24469,20 @@ export class SceneEngine {
           arcRadiusPx * 1.15,
           Math.max(openingPx * 0.95, arcRadiusPx * 0.62)
         );
-        const fontSizePx = clamp(Math.round(availPx * 0.42), 8, 13);
+        const fontSizePx = Number.isFinite(availPx)
+          ? clamp(Math.round(availPx * 0.42), 8, 13)
+          : 10;
 
+        const sx = r.left + (p.x * 0.5 + 0.5) * r.width;
+        const sy = r.top + (-p.y * 0.5 + 0.5) * r.height;
+        const finite =
+          Number.isFinite(p.x) &&
+          Number.isFinite(p.y) &&
+          Number.isFinite(p.z) &&
+          Number.isFinite(sx) &&
+          Number.isFinite(sy);
         const visible =
+          finite &&
           p.z >= -1 &&
           p.z <= 1 &&
           Math.abs(p.x) <= 1.1 &&
@@ -9949,8 +24491,8 @@ export class SceneEngine {
           id: m.id,
           kind: 'ang',
           text: formatoAngulo(arcData.theta),
-          x: r.left + (p.x * 0.5 + 0.5) * r.width,
-          y: r.top + (-p.y * 0.5 + 0.5) * r.height,
+          x: finite ? sx : 0,
+          y: finite ? sy : 0,
           visible,
           isPreview: m === this.measurePreview,
           selected: m.id === this.selectedMeasureId,
@@ -9972,7 +24514,16 @@ export class SceneEngine {
       }
 
       const p = m.a.clone().add(m.b).multiplyScalar(0.5).project(this.camera);
+      const sx = r.left + (p.x * 0.5 + 0.5) * r.width;
+      const sy = r.top + (-p.y * 0.5 + 0.5) * r.height;
+      const finite =
+        Number.isFinite(p.x) &&
+        Number.isFinite(p.y) &&
+        Number.isFinite(p.z) &&
+        Number.isFinite(sx) &&
+        Number.isFinite(sy);
       const visible =
+        finite &&
         p.z >= -1 &&
         p.z <= 1 &&
         Math.abs(p.x) <= 1.1 &&
@@ -9981,8 +24532,8 @@ export class SceneEngine {
         id: m.id,
         kind: m.kind,
         text: formatoDistancia(m.a.distanceTo(m.b), this.measureUnit),
-        x: r.left + (p.x * 0.5 + 0.5) * r.width,
-        y: r.top + (-p.y * 0.5 + 0.5) * r.height,
+        x: finite ? sx : 0,
+        y: finite ? sy : 0,
         visible,
         isPreview: m === this.measurePreview,
         selected: m.id === this.selectedMeasureId,
@@ -9994,7 +24545,16 @@ export class SceneEngine {
       const dims = this.computeObjectDimLabels(o);
       dims.forEach((d) => {
         const p = d.world.clone().project(this.camera);
+        const sx = r.left + (p.x * 0.5 + 0.5) * r.width;
+        const sy = r.top + (-p.y * 0.5 + 0.5) * r.height;
+        const finite =
+          Number.isFinite(p.x) &&
+          Number.isFinite(p.y) &&
+          Number.isFinite(p.z) &&
+          Number.isFinite(sx) &&
+          Number.isFinite(sy);
         const visible =
+          finite &&
           p.z >= -1 &&
           p.z <= 1 &&
           Math.abs(p.x) <= 1.1 &&
@@ -10003,8 +24563,8 @@ export class SceneEngine {
           id: d.id,
           kind: 'dim',
           text: d.text,
-          x: r.left + (p.x * 0.5 + 0.5) * r.width,
-          y: r.top + (-p.y * 0.5 + 0.5) * r.height,
+          x: finite ? sx : 0,
+          y: finite ? sy : 0,
           visible,
           isPreview: false,
         });
@@ -10014,7 +24574,16 @@ export class SceneEngine {
     if (this.workspaceMode === '3d') {
       this.sunRayLabels.forEach((sl) => {
         const p = sl.world.clone().project(this.camera);
+        const sx = r.left + (p.x * 0.5 + 0.5) * r.width;
+        const sy = r.top + (-p.y * 0.5 + 0.5) * r.height;
+        const finite =
+          Number.isFinite(p.x) &&
+          Number.isFinite(p.y) &&
+          Number.isFinite(p.z) &&
+          Number.isFinite(sx) &&
+          Number.isFinite(sy);
         const visible =
+          finite &&
           p.z >= -1 &&
           p.z <= 1 &&
           Math.abs(p.x) <= 1.1 &&
@@ -10023,8 +24592,8 @@ export class SceneEngine {
           id: sl.id,
           kind: 'sun',
           text: sl.text,
-          x: r.left + (p.x * 0.5 + 0.5) * r.width,
-          y: r.top + (-p.y * 0.5 + 0.5) * r.height,
+          x: finite ? sx : 0,
+          y: finite ? sy : 0,
           visible,
           isPreview: false,
           ...(sl.fontSizePx ? { fontSizePx: sl.fontSizePx } : {}),
@@ -10042,27 +24611,28 @@ export class SceneEngine {
     e: PointerEvent
   ): { point: THREE.Vector3; obj: SceneObject | null } | null {
     this.ptr(e);
-    const h = this.ray.intersectObjects(
-      this.objs.map((o) => o.h),
+    const hits = this.ray.intersectObjects(
+      this.objs.filter((o) => !this.isObjEditorHidden(o)).map((o) => o.h),
       true
-    )[0];
-    if (!h) return null;
-    let cur: THREE.Object3D | null = h.object;
-    let found: SceneObject | undefined;
-    while (cur && !(found = this.objs.find((v) => v.h === cur))) {
-      cur = cur.parent;
+    );
+    if (!hits.length) return null;
+    const maxY = this.getSectionCutHitMaxY();
+    for (const h of hits) {
+      if (maxY !== null && h.point.y > maxY) continue;
+      return { point: h.point.clone(), obj: this.resolveHitObject(h.object) };
     }
-    return { point: h.point.clone(), obj: found ?? null };
+    return null;
   }
 
   private pickFloorPlanePoint(e: PointerEvent): THREE.Vector3 | null {
     this.ptr(e);
     const piso = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const p = new THREE.Vector3();
+    const bound = Math.max(250, this.dim.x + 120, this.dim.y + 120);
     if (
       this.ray.ray.intersectPlane(piso, p) &&
-      Math.abs(p.x) <= 200 &&
-      Math.abs(p.z) <= 200
+      Math.abs(p.x) <= bound &&
+      Math.abs(p.z) <= bound
     ) {
       return p;
     }
@@ -10186,11 +24756,13 @@ export class SceneEngine {
 
   public alternarMedicion(parallel = false): void {
     if (this.pendingPlacement) this.pendingPlacement = null;
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
     if (this.segmentMode) this.cancelSegmentMode();
     if (this.noteMode) this.noteMode = false;
     if (this.marqueeMode) this.setMarqueeMode(false);
     if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
-    if (this.M !== 'o') this.setCameraMode('o');
     if (
       this.measureMode &&
       this.measureKind === 'dist' &&
@@ -10222,7 +24794,7 @@ export class SceneEngine {
       }
     }
     if (this.placementMarker) {
-      this.placementMarker.visible = this.M === 'o' && !this.measureMode;
+      this.placementMarker.visible = !this.measureMode && !this.playModeState.active;
     }
     this.needsRender = true;
     this.emitState();
@@ -10230,11 +24802,13 @@ export class SceneEngine {
 
   public alternarMedicionCota(): void {
     if (this.pendingPlacement) this.pendingPlacement = null;
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
     if (this.segmentMode) this.cancelSegmentMode();
     if (this.noteMode) this.noteMode = false;
     if (this.marqueeMode) this.setMarqueeMode(false);
     if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
-    if (this.M !== 'o') this.setCameraMode('o');
     if (this.measureMode && this.measureKind === 'cota') {
       this.cancelarPuntoMedicion();
       this.measureMode = false;
@@ -10248,7 +24822,7 @@ export class SceneEngine {
       this.angleFloorOverride = null;
     }
     if (this.placementMarker) {
-      this.placementMarker.visible = this.M === 'o' && !this.measureMode;
+      this.placementMarker.visible = !this.measureMode && !this.playModeState.active;
     }
     this.needsRender = true;
     this.emitState();
@@ -10256,11 +24830,13 @@ export class SceneEngine {
 
   public alternarMedicionAngulo(): void {
     if (this.pendingPlacement) this.pendingPlacement = null;
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
     if (this.segmentMode) this.cancelSegmentMode();
     if (this.noteMode) this.noteMode = false;
     if (this.marqueeMode) this.setMarqueeMode(false);
     if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
-    if (this.M !== 'o') this.setCameraMode('o');
     if (this.measureMode && this.measureKind === 'ang') {
       this.cancelarPuntoMedicion();
       this.measureMode = false;
@@ -10274,7 +24850,7 @@ export class SceneEngine {
       this.angleFloorOverride = null;
     }
     if (this.placementMarker) {
-      this.placementMarker.visible = this.M === 'o' && !this.measureMode;
+      this.placementMarker.visible = !this.measureMode && !this.playModeState.active;
     }
     this.needsRender = true;
     this.emitState();
@@ -10288,7 +24864,7 @@ export class SceneEngine {
     this.measureKind = 'dist';
     this.measureParallel = false;
     if (this.placementMarker) {
-      this.placementMarker.visible = this.M === 'o';
+      this.placementMarker.visible = !this.playModeState.active;
     }
     this.needsRender = true;
     this.emitState();
@@ -10434,6 +25010,50 @@ export class SceneEngine {
 
   // ==================== OBJ / MTL Import ====================
 
+  private extractMtlTextureFilename(rawValue: string): {
+    optionsPrefix: string;
+    fileToken: string;
+    normalizedBase: string;
+  } {
+    const trimmed = rawValue.trim().replace(/\r$/g, '');
+    // Match optional leading MTL texture flags (-bm 1, -s 1 1 1, -o 0 0 0, -t 0 0 0, -mm 0 1, -clamp on, etc.)
+    const flagRegex =
+      /^(?:-(?:bm|boost)\s+[^\s]+|-(?:blendu|blendv|clamp|cc|texres|imfchan|type)\s+[^\s]+|-mm\s+[^\s]+\s+[^\s]+|-[sot]\s+[^\s]+(?:\s+[^\s]+)?(?:\s+[^\s]+)?|\s+)+/i;
+    const m = trimmed.match(flagRegex);
+    const optionsPrefix = m ? m[0] : '';
+    const filePart = trimmed.slice(optionsPrefix.length).trim().replace(/^["']|["']$/g, '');
+    let decoded = filePart;
+    try {
+      decoded = decodeURIComponent(filePart);
+    } catch {
+      // keep raw
+    }
+    const normalizedBase = (decoded.replace(/\\/g, '/').split('/').pop() || decoded)
+      .trim()
+      .toLowerCase();
+    return { optionsPrefix, fileToken: filePart, normalizedBase };
+  }
+
+  private findMatchingMtlTexture(
+    catalog: { name: string; src: string; url: string | null }[],
+    normalizedBase: string
+  ): { name: string; src: string; url: string | null } | undefined {
+    if (!normalizedBase) return undefined;
+    const baseOf = (n: string) =>
+      (n.replace(/\\/g, '/').split('/').pop() || n).trim().toLowerCase();
+    const exact = catalog.find((t) => baseOf(t.name) === normalizedBase);
+    if (exact) return exact;
+    const normSpaces = (s: string) => s.replace(/[\s_%-]+/g, '_');
+    const looseTarget = normSpaces(normalizedBase);
+    const loose = catalog.find((t) => normSpaces(baseOf(t.name)) === looseTarget);
+    if (loose) return loose;
+    const stemOf = (s: string) => s.replace(/\.[^.]+$/, '');
+    const targetStem = stemOf(looseTarget);
+    return targetStem
+      ? catalog.find((t) => stemOf(normSpaces(baseOf(t.name))) === targetStem)
+      : undefined;
+  }
+
   private patchMtl(
     mtl: string | null,
     texturas?: Record<string, { name: string; src: string; url: string | null }>
@@ -10444,16 +25064,94 @@ export class SceneEngine {
       if (t.src && !t.url) t.url = t.src;
     });
     return mtl.replace(
-      /^(\s*(?:map_Kd|map_Ka|map_Ks|map_Ns|map_d|bump|disp|map_bump)\s+)(.+)$/gim,
+      /^(\s*(?:map_Kd|map_Ka|map_Ks|map_Ke|map_Ns|map_Pr|map_Pm|map_Ps|map_d|bump|disp|map_bump|norm|refl)\s+)(.+)$/gim,
       (all, prefix: string, value: string) => {
-        const raw = value.trim().replace(/^["']|["']$/g, '');
-        const clean = raw.replace(/\\/g, '/').split('/').pop()!.toLowerCase();
-        const tex = catalog.find(
-          (t) => t.name.replace(/\\/g, '/').split('/').pop()!.toLowerCase() === clean
-        );
-        return tex && tex.url ? prefix + tex.url : all;
+        const { optionsPrefix, normalizedBase } = this.extractMtlTextureFilename(value);
+        const tex = this.findMatchingMtlTexture(catalog, normalizedBase);
+        if (!tex || !tex.url) return all;
+        return `${prefix}${optionsPrefix}${tex.url}`;
       }
     );
+  }
+
+  private parseMtlForObj(mtlText: string): MTLLoader.MaterialCreator {
+    const manager = new THREE.LoadingManager();
+    const requestRepaint = () => {
+      if (this.isDisposed) return;
+      this.needsRender = true;
+      this.markShadowDirty();
+    };
+    manager.onLoad = requestRepaint;
+
+    const mtlLoader = new MTLLoader(manager);
+    const mt = mtlLoader.parse(mtlText, '');
+
+    // Wrap loadTexture so every async PNG/JPG data-URL decode triggers a WebGL repaint
+    const origLoadTexture = mt.loadTexture.bind(mt);
+    mt.loadTexture = (url, mapping, onLoad, onProgress, onError) => {
+      const tex = origLoadTexture(
+        url,
+        mapping,
+        (loadedTex) => {
+          const texObj = loadedTex as unknown as THREE.Texture | undefined;
+          if (texObj && 'needsUpdate' in texObj) texObj.needsUpdate = true;
+          requestRepaint();
+          onLoad?.(loadedTex);
+        },
+        onProgress,
+        (err) => {
+          onError?.(err);
+        }
+      );
+      if (tex && tex.image) {
+        const img = tex.image as HTMLImageElement;
+        if (typeof img.addEventListener === 'function' && !img.complete) {
+          img.addEventListener(
+            'load',
+            () => {
+              tex.needsUpdate = true;
+              requestRepaint();
+            },
+            { once: true }
+          );
+        }
+      }
+      return tex;
+    };
+
+    mt.preload();
+
+    // Normalize loaded materials so real-world exports don't render pure black
+    Object.values(mt.materials || {}).forEach((rawMat) => {
+      const mat = rawMat as THREE.MeshPhongMaterial;
+      if (!mat) return;
+      mat.side = THREE.DoubleSide;
+      if (mat.map) {
+        mat.map.colorSpace = THREE.SRGBColorSpace;
+        mat.map.anisotropy = 4;
+        // Many exporters emit "Kd 0 0 0" alongside map_Kd; multiplying by black yields a black model
+        if (
+          mat.color &&
+          mat.color.r < 0.02 &&
+          mat.color.g < 0.02 &&
+          mat.color.b < 0.02
+        ) {
+          mat.color.setHex(0xffffff);
+        }
+        const img = mat.map.image as HTMLImageElement | undefined;
+        if (img && img.complete && img.naturalWidth > 0) {
+          mat.map.needsUpdate = true;
+        }
+      }
+      if (mat.transparent && mat.opacity <= 0.01) {
+        mat.opacity = 1;
+        mat.transparent = false;
+      }
+      mat.needsUpdate = true;
+    });
+
+    requestRepaint();
+    return mt;
   }
 
   private serializeMeshToObj(
@@ -10539,14 +25237,19 @@ export class SceneEngine {
     texturas: Record<string, { name: string; src: string; url: string | null }>
   ): Record<string, { name: string; src: string; url: string | null }> {
     if (!mtl) return {};
+    const catalog = Object.values(texturas || {}).filter((t) => !!t.src);
+    if (!catalog.length) return {};
     const out: Record<string, { name: string; src: string; url: string | null }> = {};
-    const lowerMtl = mtl.toLowerCase();
-    Object.entries(texturas || {}).forEach(([k, t]) => {
-      const base = t.name.replace(/\\/g, '/').split('/').pop()!.toLowerCase();
-      if (t.src && lowerMtl.includes(base)) {
-        out[k] = { name: t.name, src: t.src, url: null };
+    const regex =
+      /^\s*(?:map_Kd|map_Ka|map_Ks|map_Ke|map_Ns|map_Pr|map_Pm|map_Ps|map_d|bump|disp|map_bump|norm|refl)\s+(.+)$/gim;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(mtl)) !== null) {
+      const { normalizedBase } = this.extractMtlTextureFilename(match[1]);
+      const found = this.findMatchingMtlTexture(catalog, normalizedBase);
+      if (found && found.src) {
+        out[found.name.toLowerCase()] = { name: found.name, src: found.src, url: null };
       }
-    });
+    }
     return out;
   }
 
@@ -10557,8 +25260,7 @@ export class SceneEngine {
       const mtlPreparado = this.patchMtl(M0.mtl, M0.texturas);
       const L = new OBJLoader();
       if (mtlPreparado) {
-        const mt = new MTLLoader().parse(mtlPreparado, '');
-        mt.preload();
+        const mt = this.parseMtlForObj(mtlPreparado);
         L.setMaterials(mt);
       }
       const parsed = L.parse(M0.obj);
@@ -10664,8 +25366,7 @@ export class SceneEngine {
     const mtlPreparado = this.patchMtl(mtlTxt, entry?.texturas);
     const L = new OBJLoader();
     if (mtlPreparado) {
-      const mt = new MTLLoader().parse(mtlPreparado, '');
-      mt.preload();
+      const mt = this.parseMtlForObj(mtlPreparado);
       L.setMaterials(mt);
     }
     const ob = L.parse(objTxt);
@@ -10724,7 +25425,6 @@ export class SceneEngine {
       this.callbacks.onToast('warning', 'Seleccioná al menos un archivo .obj.');
       return;
     }
-    if (this.M !== 'o') this.setCameraMode('o');
     if (o.size > 20 * 1024 * 1024 || (m && m.size > 5 * 1024 * 1024)) {
       this.callbacks.onToast(
         'error',
@@ -10772,8 +25472,7 @@ export class SceneEngine {
       const testMtl = this.patchMtl(this.meshLib[id].mtl, texturas);
       const L = new OBJLoader();
       if (testMtl) {
-        const mt = new MTLLoader().parse(testMtl, '');
-        mt.preload();
+        const mt = this.parseMtlForObj(testMtl);
         L.setMaterials(mt);
       }
       const parsed = L.parse(this.meshLib[id].obj);
@@ -10798,16 +25497,222 @@ export class SceneEngine {
     }
   }
 
+  public async replaceSelectedWithObjFiles(
+    fileList: FileList | File[]
+  ): Promise<boolean> {
+    if (!this.sel) return false;
+    const target = this.sel;
+    if (
+      target.tipo === 'Punto' ||
+      target.tipo === 'Segmento' ||
+      target.lk ||
+      target.g?.lk
+    ) {
+      return false;
+    }
+    const fs = [...fileList];
+    const o = fs.find((f) => /\.obj$/i.test(f.name));
+    const m = fs.find((f) => /\.mtl$/i.test(f.name));
+    if (!o) {
+      this.callbacks.onToast('warning', 'Seleccioná al menos un archivo .obj.');
+      return false;
+    }
+    if (o.size > 20 * 1024 * 1024 || (m && m.size > 5 * 1024 * 1024)) {
+      this.callbacks.onToast(
+        'error',
+        'El modelo supera el límite recomendado de 20 MB (.obj) o 5 MB (.mtl).'
+      );
+      return false;
+    }
+    const imgs = fs.filter((f) => /\.(jpg|jpeg|png|bmp|webp)$/i.test(f.name));
+    if (
+      imgs.some((f) => f.size > 15 * 1024 * 1024) ||
+      imgs.reduce((n, f) => n + f.size, 0) > 30 * 1024 * 1024
+    ) {
+      this.callbacks.onToast(
+        'error',
+        'Las imágenes superan el límite recomendado de 30 MB en total.'
+      );
+      return false;
+    }
+
+    const texturas: Record<
+      string,
+      { name: string; src: string; url: string | null }
+    > = {};
+    try {
+      for (const f of imgs) {
+        const src = await new Promise<string>((res, rej) => {
+          const fr = new FileReader();
+          fr.onload = () => res(String(fr.result));
+          fr.onerror = () => rej(fr.error);
+          fr.readAsDataURL(f);
+        });
+        texturas[f.name.toLowerCase()] = { name: f.name, src, url: null };
+      }
+    } catch {
+      this.callbacks.onToast(
+        'error',
+        'No se pudo leer una de las imágenes del modelo.'
+      );
+      return false;
+    }
+
+    const id = `m${++this.meshc}`;
+    const objTxt = await o.text();
+    const mtlTxt = m ? await m.text() : null;
+    this.meshLib[id] = { obj: objTxt, mtl: mtlTxt, texturas };
+
+    try {
+      const mtlPreparado = this.patchMtl(mtlTxt, texturas);
+      const L = new OBJLoader();
+      if (mtlPreparado) {
+        const mt = this.parseMtlForObj(mtlPreparado);
+        L.setMaterials(mt);
+      }
+      const ob = L.parse(objTxt);
+      let nm = 0;
+      ob.traverse((c) => {
+        const me = c as THREE.Mesh;
+        if (me.isMesh) {
+          nm++;
+          if (!mtlPreparado) {
+            me.material = new THREE.MeshPhysicalMaterial({
+              color: 0x9ca3af,
+              roughness: 0.6,
+            });
+          }
+          const mats = Array.isArray(me.material) ? me.material : [me.material];
+          mats.forEach((x) => (x.side = THREE.DoubleSide));
+        }
+      });
+      if (!nm) throw new Error('modelo vacío');
+
+      const b = new THREE.Box3().setFromObject(ob);
+      const s = b.getSize(new THREE.Vector3());
+      const c = b.getCenter(new THREE.Vector3());
+      (['x', 'y', 'z'] as const).forEach((k) => (s[k] = Math.max(s[k], 0.001)));
+      ob.scale.set(1 / s.x, 1 / s.y, 1 / s.z);
+      ob.position.set(-c.x / s.x, -b.min.y / s.y, -c.z / s.z);
+      const g = new THREE.Group();
+      g.add(ob);
+      const base: Vec3 = { x: s.x, y: s.z, z: s.y };
+      if (!mtlPreparado) {
+        const poly = polyhedronFromObj(objTxt, base);
+        if (poly && poly.faces.length <= 600) {
+          const { offsetLocal, d: bd } = polyhedronToObjAndBounds(poly);
+          const edgeGeo = buildPolygonEdgeGeometryFromPolyhedron(
+            poly,
+            offsetLocal,
+            bd
+          );
+          this.attachPolyEdgeOverlay(g, edgeGeo);
+        }
+      }
+
+      // Dispose previous inner mesh before swapping
+      const oldInner = target.inner;
+      const geometrias = new Set<THREE.BufferGeometry>();
+      const materiales = new Set<THREE.Material>();
+      const oldTex = new Set<THREE.Texture>();
+      oldInner.traverse((ch) => {
+        const line = ch as THREE.LineSegments;
+        if (line.isLineSegments) {
+          if (line.geometry) geometrias.add(line.geometry);
+          const lm = Array.isArray(line.material) ? line.material : [line.material];
+          lm.filter(Boolean).forEach((mt) => materiales.add(mt));
+          return;
+        }
+        const mesh = ch as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        if (mesh.geometry) geometrias.add(mesh.geometry);
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        mats.filter(Boolean).forEach((mt) => {
+          materiales.add(mt);
+          const std = mt as THREE.MeshStandardMaterial;
+          if (std.map) oldTex.add(std.map);
+          if (std.emissiveMap) oldTex.add(std.emissiveMap);
+        });
+        const cache = this.meshTexCache.get(mesh);
+        if (cache) {
+          if (cache.origGeom) geometrias.add(cache.origGeom);
+          if (cache.boxGeom) geometrias.add(cache.boxGeom);
+          const origMats = Array.isArray(cache.origMat)
+            ? cache.origMat
+            : [cache.origMat];
+          origMats.filter(Boolean).forEach((mt) => materiales.add(mt));
+          this.meshTexCache.delete(mesh);
+        }
+      });
+      target.h.remove(oldInner);
+      oldTex.forEach((tx) => tx.dispose());
+      materiales.forEach((mt) => mt.dispose());
+      geometrias.forEach((geo) => geo.dispose());
+
+      target.h.add(g);
+      target.inner = g;
+      target.tipo = 'Malla';
+      target.mesh = id;
+      target.base = base;
+      target.pts = null;
+      target.f0 = null;
+      const targetMax = Math.max(0.45, target.d.x, target.d.y, target.d.z);
+      const baseMax = Math.max(base.x, base.y, base.z, 0.001);
+      target.d = {
+        x: +((base.x / baseMax) * targetMax).toFixed(4),
+        y: +((base.y / baseMax) * targetMax).toFixed(4),
+        z: +((base.z / baseMax) * targetMax).toFixed(4),
+      };
+      if (target.collectible?.kind === 'custom' && target.inc === 35 && target.gi === 45) {
+        target.inc = 0;
+        target.gi = 0;
+        target.roll = 0;
+      }
+      const cleanName = o.name.replace(/\.obj$/i, '').trim() || 'Modelo 3D';
+      if (/^(Objeto|Gema|Llave|Moneda)\s+\d+$/i.test(target.nombre)) {
+        target.nombre = cleanName;
+      }
+      this.paint(target, !mtlPreparado);
+      this.ap(target);
+      this.refreshLightingAndSunRays();
+      this.dirty = true;
+      this.commit();
+      this.emitState();
+      this.callbacks.onToast(
+        'success',
+        `Modelo «${cleanName}» cargado en ${target.nombre}.`
+      );
+      return true;
+    } catch {
+      delete this.meshLib[id];
+      this.callbacks.onToast(
+        'error',
+        'No se pudo leer ese modelo 3D. Revisá que sea un archivo .obj válido.'
+      );
+      return false;
+    }
+  }
+
   private mallasUsadas(): Record<string, MeshLibEntry> {
     const r: Record<string, MeshLibEntry> = {};
-    this.objs.forEach((o) => {
-      const m = o.mesh && this.meshLib[o.mesh];
-      if (!m || !o.mesh) return;
+    const collectMesh = (meshId: string | null | undefined) => {
+      const m = meshId && this.meshLib[meshId];
+      if (!m || !meshId || r[meshId]) return;
       const texturas: Record<string, { name: string; src: string; url: string | null }> = {};
       Object.values(m.texturas || {}).forEach((t) => {
         if (t.src) texturas[t.name.toLowerCase()] = { name: t.name, src: t.src, url: null };
       });
-      r[o.mesh] = { obj: m.obj, mtl: m.mtl || null, texturas };
+      r[meshId] = { obj: m.obj, mtl: m.mtl || null, texturas };
+    };
+    collectMesh(this.playAvatarConfig.customMeshId);
+    this.objs.forEach((o) => collectMesh(o.mesh));
+    this.levels.forEach((lv, idx) => {
+      if (idx === this.activeLevelIndex && this.workspaceMode === '3d') return;
+      lv.scene.objs.forEach((o) => collectMesh(o.mesh));
+    });
+    this.sheets.forEach((sh, idx) => {
+      if (idx === this.activeSheetIndex && this.workspaceMode === '2d') return;
+      sh.scene.objs.forEach((o) => collectMesh(o.mesh));
     });
     return r;
   }
@@ -10979,11 +25884,23 @@ export class SceneEngine {
       return;
     }
     const r = this.renderer.domElement.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
     const views: StickyNoteOverlayView[] = this.stickyNotes.map((n) => {
       const { anchorW, tipW } = this.getNoteWorldPoints(n);
       const pTip = tipW.clone().project(this.camera);
       const pPin = anchorW.clone().project(this.camera);
+      const tipX = (pTip.x * 0.5 + 0.5) * r.width;
+      const tipY = (-pTip.y * 0.5 + 0.5) * r.height;
+      const pinX = (pPin.x * 0.5 + 0.5) * r.width;
+      const pinY = (-pPin.y * 0.5 + 0.5) * r.height;
+      const finite =
+        Number.isFinite(tipX) &&
+        Number.isFinite(tipY) &&
+        Number.isFinite(pinX) &&
+        Number.isFinite(pinY) &&
+        Number.isFinite(pTip.z);
       const visible =
+        finite &&
         !n.minimized &&
         pTip.z >= -1 &&
         pTip.z <= 1 &&
@@ -10995,10 +25912,10 @@ export class SceneEngine {
         targetName: n.targetObj.nombre,
         text: n.text,
         color: n.color,
-        x: (pTip.x * 0.5 + 0.5) * r.width,
-        y: (-pTip.y * 0.5 + 0.5) * r.height,
-        anchorX: (pPin.x * 0.5 + 0.5) * r.width,
-        anchorY: (-pPin.y * 0.5 + 0.5) * r.height,
+        x: finite ? tipX : 0,
+        y: finite ? tipY : 0,
+        anchorX: finite ? pinX : 0,
+        anchorY: finite ? pinY : 0,
         visible,
         selected: n.id === this.selectedNoteId,
         minimized: n.minimized,
@@ -11024,8 +25941,10 @@ export class SceneEngine {
   }
 
   public alternarModoNota(): void {
-    if (this.M !== 'o') this.setCameraMode('o');
     if (this.pendingPlacement) this.pendingPlacement = null;
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
     if (this.segmentMode) this.cancelSegmentMode();
     if (this.measureMode) this.terminarMedicion();
     if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
@@ -11321,14 +26240,31 @@ export class SceneEngine {
       sunElevationDeg: this.sunElevationDeg,
       sunAzimuthDeg: this.sunAzimuthDeg,
       showSunGuide: this.showSunGuide,
+      environment: { ...this.environment },
+      terrain: cloneTerrainConfig(this.terrain),
+      floorGuides: cloneFloorGuidesConfig(this.floorGuides),
+      playSpawn: this.playSpawn ? { ...this.playSpawn } : null,
+      playCheckpoints: this.playCheckpoints.map((cp) => ({ ...cp })),
+      playGoal: this.playGoal ? { ...this.playGoal } : null,
+      playMaxLives: this.playMaxLives,
+      playAvatar: { ...this.playAvatarConfig },
+      playHud: clonePlayHudConfig(this.playHud),
+      logicGraphs: cloneLogicGraphs(this.logicGraphs),
       grupos: this.grupos.map((g) => ({
         g,
         nombre: g.nombre,
         lk: g.lk,
+        hidden: !!g.hidden,
         gi: g.gi ?? 0,
         inc: g.inc ?? 0,
+        isTriggerZone: !!g.isTriggerZone,
+        triggers: cloneObjectTriggers(g.triggers),
+        motion: cloneObjectMotionConfig(g.motion),
+        collectible: cloneCollectibleConfig(g.collectible),
+        vehicle: cloneVehicleConfig(g.vehicle),
       })),
       objs: this.objs.map((o) => ({
+        id: o.id,
         o,
         tipo: o.tipo,
         nombre: o.nombre,
@@ -11343,11 +26279,26 @@ export class SceneEngine {
         opacity: o.opacity ?? 1,
         shininess: o.shininess ?? 40,
         specularColor: o.specularColor || '#ffffff',
+        surfaceEffect: o.surfaceEffect || 'none',
+        pbr: clonePbrConfig(o.pbr),
         showDims: !!o.showDims,
         castShadow: !!o.castShadow,
         showSunRay: !!o.showSunRay,
         lk: o.lk,
+        hidden: !!o.hidden,
         col: !!o.col,
+        dyn: !!o.dyn,
+        climbable: !!o.climbable,
+        hazard: !!o.hazard,
+        mass: o.mass ?? 1,
+        bounce: o.bounce ?? (o.tipo === 'Esfera' ? 0.45 : 0.15),
+        isTriggerZone: !!o.isTriggerZone,
+        triggers: cloneObjectTriggers(o.triggers),
+        motion: cloneObjectMotionConfig(o.motion),
+        collectible: cloneCollectibleConfig(o.collectible),
+        vehicle: cloneVehicleConfig(o.vehicle),
+        npc: cloneNpcConfig(o.npc),
+        resourceNode: cloneResourceNodeConfig(o.resourceNode),
         pts: o.pts ? o.pts.map((a) => [...a] as [number, number]) : null,
         f0: o.f0,
         sg: o.sg,
@@ -11383,9 +26334,30 @@ export class SceneEngine {
       q.sunElevationDeg,
       q.sunAzimuthDeg,
       q.showSunGuide,
-      q.grupos.map((x) => [x.g.id, x.nombre, x.lk, x.gi, x.inc]),
+      q.environment || DEFAULT_ENVIRONMENT_CONFIG,
+      q.terrain || DEFAULT_TERRAIN_CONFIG,
+      q.floorGuides || DEFAULT_FLOOR_GUIDES_CONFIG,
+      q.playSpawn || null,
+      q.playCheckpoints || [],
+      q.playGoal || null,
+      q.playMaxLives ?? 3,
+      q.playAvatar || DEFAULT_PLAY_AVATAR_CONFIG,
+      q.playHud || DEFAULT_PLAY_HUD_CONFIG,
+      q.grupos.map((x) => [
+        x.g.id,
+        x.nombre,
+        x.lk,
+        x.gi,
+        x.inc,
+        !!x.isTriggerZone,
+        x.triggers || [],
+        x.motion || null,
+        x.collectible || null,
+        x.vehicle || null,
+      ]),
       q.objs.map((x) => [
         this.uidOf(x.o),
+        x.id,
         x.tipo,
         x.nombre,
         x.p,
@@ -11399,11 +26371,25 @@ export class SceneEngine {
         x.opacity,
         x.shininess,
         x.specularColor,
+        x.surfaceEffect || 'none',
+        x.pbr || null,
         x.showDims,
         x.castShadow,
         x.showSunRay,
         x.lk,
         x.col,
+        !!x.dyn,
+        !!x.climbable,
+        !!x.hazard,
+        x.mass ?? 1,
+        x.bounce ?? (x.tipo === 'Esfera' ? 0.45 : 0.15),
+        !!x.isTriggerZone,
+        x.triggers || [],
+        x.motion || null,
+        x.collectible || null,
+        x.vehicle || null,
+        x.npc || null,
+        x.resourceNode || null,
         x.pts,
         x.f0,
         x.sg,
@@ -11463,6 +26449,14 @@ export class SceneEngine {
   }
 
   private geoDe(o: SceneObject): void {
+    if (o.npc?.enabled) {
+      this.syncObjectNpcRig(o);
+      return;
+    }
+    if (o.resourceNode?.enabled) {
+      this.syncObjectResourceRig(o);
+      return;
+    }
     if (o.tipo === 'Extruido' && o.pts) {
       this.replaceObjectInnerMesh(o, geomExt(o.pts, o.sg), 'Extruido');
     } else if (o.tipo === 'Malla' && o.mesh && this.meshLib[o.mesh]) {
@@ -11496,12 +26490,31 @@ export class SceneEngine {
   }
 
   private aplicarSnap(q: HistoryFrame['s']): void {
+    this.stopObjMotionPreview();
+    this.stopGroupMotionPreview();
+    this.stopNpcPreview(false);
     const keep = new Set(q.objs.map((x) => x.o));
     this.objs.forEach((o) => {
       if (!keep.has(o)) this.liberarObjeto(o);
     });
-    if (JSON.stringify(this.dim) !== JSON.stringify(q.dim)) {
+    const nextTerrain = cloneTerrainConfig(q.terrain ?? DEFAULT_TERRAIN_CONFIG);
+    const terrainChanged = JSON.stringify(this.terrain) !== JSON.stringify(nextTerrain);
+    const nextFloorGuides = cloneFloorGuidesConfig(q.floorGuides ?? DEFAULT_FLOOR_GUIDES_CONFIG);
+    const floorGuidesChanged =
+      JSON.stringify(this.floorGuides) !== JSON.stringify(nextFloorGuides);
+    if (
+      JSON.stringify(this.dim) !== JSON.stringify(q.dim) ||
+      terrainChanged ||
+      floorGuidesChanged
+    ) {
       this.dim = { ...q.dim };
+      this.terrain = nextTerrain;
+      this.terrainSculptGrid = decodeSculptOffsets(this.terrain);
+      this.floorGuides = nextFloorGuides;
+      this.selectedFloorGuideId =
+        this.floorGuides.zones.find((z) => z.id === this.selectedFloorGuideId)?.id ??
+        this.floorGuides.zones[0]?.id ??
+        null;
       this.rebuildSpace();
     }
     this.colDef = q.colDef;
@@ -11509,16 +26522,54 @@ export class SceneEngine {
     this.sunElevationDeg = clampSunElevation(q.sunElevationDeg);
     this.sunAzimuthDeg = clampSunAzimuth(q.sunAzimuthDeg);
     this.showSunGuide = !!q.showSunGuide;
+    this.environment = normalizeEnvironmentConfig(q.environment);
+    this.playSpawn = q.playSpawn ? { ...q.playSpawn } : null;
+    this.playCheckpoints = (q.playCheckpoints || []).map((cp) => ({ ...cp }));
+    this.playGoal = q.playGoal ? { ...q.playGoal } : null;
+    this.playMaxLives =
+      typeof q.playMaxLives === 'number' && Number.isFinite(q.playMaxLives)
+        ? Math.round(clamp(q.playMaxLives, 1, 5))
+        : 3;
+    const prevAvatarJson = JSON.stringify(this.playAvatarConfig);
+    this.playAvatarConfig = this.normalizePlayAvatarConfig(q.playAvatar);
+    this.playHud = normalizePlayHudConfig(q.playHud);
+    this.logicGraphs = cloneLogicGraphs(q.logicGraphs);
+    if (
+      this.playModeState.active &&
+      JSON.stringify(this.playAvatarConfig) !== prevAvatarJson
+    ) {
+      this.rebuildPlayAvatarRig();
+    }
+    if (!this.playModeState.active) {
+      this.playModeState.maxLives = this.playMaxLives;
+      this.playModeState.lives = this.playMaxLives;
+      this.playModeState.checkpointsTotal = this.playCheckpoints.length;
+      this.playModeState.hasGoalInLevel = !!this.playGoal;
+      this.playModeState.hudConfig = clonePlayHudConfig(this.playHud);
+      this.playModeState.timerMode = this.playHud.timerMode;
+      this.playModeState.timerRemainingSec = this.playHud.timerStartSec;
+      this.playModeState.variables = this.buildPlayVariableViews();
+    }
+    this.refreshPlaySpawnMarker();
+    this.refreshPlayCheckpointMarkers();
+    this.refreshPlayGoalMarker();
     this.grupos = q.grupos.map((x) => {
       x.g.nombre = x.nombre;
       x.g.lk = x.lk;
+      x.g.hidden = !!x.hidden;
       x.g.gi = x.gi;
       x.g.inc = x.inc;
+      x.g.isTriggerZone = !!x.isTriggerZone;
+      x.g.triggers = cloneObjectTriggers(x.triggers);
+      x.g.motion = cloneObjectMotionConfig(x.motion);
+      x.g.collectible = cloneCollectibleConfig(x.collectible);
+      x.g.vehicle = cloneVehicleConfig(x.vehicle);
       return x.g;
     });
     this.objs = q.objs.map((x) => {
       const o = x.o;
       Object.assign(o, {
+        id: x.id || o.id || this.nextObjectId(),
         tipo: x.tipo,
         nombre: x.nombre,
         p: { ...x.p },
@@ -11532,11 +26583,26 @@ export class SceneEngine {
         opacity: x.opacity ?? 1,
         shininess: x.shininess ?? 40,
         specularColor: x.specularColor || '#ffffff',
+        surfaceEffect: x.surfaceEffect || 'none',
+        pbr: clonePbrConfig(x.pbr),
         showDims: !!x.showDims,
         castShadow: !!x.castShadow,
         showSunRay: !!x.showSunRay,
         lk: x.lk,
+        hidden: !!x.hidden,
         col: x.col,
+        dyn: !!x.dyn,
+        climbable: !!x.climbable,
+        hazard: !!x.hazard,
+        mass: x.mass ?? 1,
+        bounce: x.bounce ?? (x.tipo === 'Esfera' ? 0.45 : 0.15),
+        isTriggerZone: !!x.isTriggerZone,
+        triggers: cloneObjectTriggers(x.triggers),
+        motion: cloneObjectMotionConfig(x.motion),
+        collectible: cloneCollectibleConfig(x.collectible),
+        vehicle: cloneVehicleConfig(x.vehicle),
+        npc: cloneNpcConfig(x.npc),
+        resourceNode: cloneResourceNodeConfig(x.resourceNode),
         pts: x.pts ? x.pts.map((a) => [...a] as [number, number]) : null,
         f0: x.f0,
         sg: x.sg,
@@ -11546,6 +26612,9 @@ export class SceneEngine {
         tex: x.tex ? { ...x.tex } : null,
         g: x.g,
       });
+      o.h.visible = this.playModeState.active
+        ? !this.playHiddenObjIds.has(o.id)
+        : !this.isObjEditorHidden(o);
       if (o.h.parent !== this.scene) this.scene.add(o.h);
       this.geoDe(o);
       const hasMtl = o.tipo === 'Malla' && !!(o.mesh && this.meshLib[o.mesh]?.mtl);
@@ -11567,6 +26636,7 @@ export class SceneEngine {
     } else {
       this.elegir(null);
     }
+    this.syncEditorVisibility();
     this.cancelarPuntoMedicion();
     this.selectedMeasureId = null;
     this.selectedMeasureVertexIdx = null;
@@ -11604,6 +26674,8 @@ export class SceneEngine {
       if (!me.undoStack.length) return;
       me.redoStack.push(clonePolyhedron(me.poly));
       me.poly = me.undoStack.pop()!;
+      me.drawEdgeStart = null;
+      me.drawEdgeHover = null;
       this.pruneMeshEditSelections();
       this.syncObjectGeometryDuringMeshEdit(true);
       this.refreshMeshEditVisuals(true);
@@ -11621,6 +26693,8 @@ export class SceneEngine {
       if (!me.redoStack.length) return;
       me.undoStack.push(clonePolyhedron(me.poly));
       me.poly = me.redoStack.pop()!;
+      me.drawEdgeStart = null;
+      me.drawEdgeHover = null;
       this.pruneMeshEditSelections();
       this.syncObjectGeometryDuringMeshEdit(true);
       this.refreshMeshEditVisuals(true);
@@ -11645,12 +26719,26 @@ export class SceneEngine {
   }
 
   public planAutoSave(): void {
+    if (this.playModeState.active) return;
     if (this.autoTimer) clearTimeout(this.autoTimer);
     this.autoTimer = setTimeout(() => this.autoGuardar(), 1500);
   }
 
+  private hasCustomTerrain(): boolean {
+    const t = this.terrain;
+    return (
+      t.enabled ||
+      !!t.textureImageId ||
+      !!(t.sculptOffsets && t.sculptOffsets.length > 0) ||
+      t.preset !== DEFAULT_TERRAIN_CONFIG.preset ||
+      t.color !== DEFAULT_TERRAIN_CONFIG.color ||
+      t.pbrPreset !== DEFAULT_TERRAIN_CONFIG.pbrPreset ||
+      t.textureRepeat !== DEFAULT_TERRAIN_CONFIG.textureRepeat
+    );
+  }
+
   public autoGuardar(): void {
-    if (!this.dirty) return;
+    if (this.playModeState.active || !this.dirty) return;
     if (this.meshEditDrag) {
       this.planAutoSave();
       return;
@@ -11659,7 +26747,21 @@ export class SceneEngine {
       !this.objs.length &&
       !this.measurements.length &&
       !this.stickyNotes.length &&
-      !this.keyframes.length
+      !this.keyframes.length &&
+      !this.playSpawn &&
+      !this.playCheckpoints.length &&
+      !this.playGoal &&
+      !this.hasCustomTerrain() &&
+      !this.floorGuides.enabled &&
+      !this.floorGuides.zones.length &&
+      this.playAvatarConfig.preset === DEFAULT_PLAY_AVATAR_CONFIG.preset &&
+      !this.playAvatarConfig.customMeshId &&
+      JSON.stringify(this.playHud) === JSON.stringify(DEFAULT_PLAY_HUD_CONFIG) &&
+      this.environment.preset === DEFAULT_ENVIRONMENT_CONFIG.preset &&
+      this.environment.skyEnabled === DEFAULT_ENVIRONMENT_CONFIG.skyEnabled &&
+      this.environment.fogEnabled === DEFAULT_ENVIRONMENT_CONFIG.fogEnabled &&
+      !(this.workspaceMode === '3d' && this.levels.length > 1) &&
+      !(this.workspaceMode === '2d' && this.sheets.length > 1)
     ) {
       autoDel();
       return;
@@ -11692,10 +26794,29 @@ export class SceneEngine {
       v: 2,
       dim: { ...this.dim },
       colDef: this.colDef,
-      ...(this.shadowDef ? { shadowDef: true } : {}),
+      shadowDef: this.shadowDef,
       sunElevationDeg: this.sunElevationDeg,
       sunAzimuthDeg: this.sunAzimuthDeg,
       ...(this.showSunGuide ? { showSunGuide: true } : {}),
+      environment: { ...this.environment },
+      ...(this.hasCustomTerrain()
+        ? { terrain: cloneTerrainConfig(this.terrain) }
+        : {}),
+      ...(this.floorGuides.enabled || this.floorGuides.zones.length > 0
+        ? { floorGuides: cloneFloorGuidesConfig(this.floorGuides) }
+        : {}),
+      ...(this.playSpawn ? { playSpawn: { ...this.playSpawn } } : {}),
+      ...(this.playCheckpoints.length
+        ? { playCheckpoints: this.playCheckpoints.map((cp) => ({ ...cp })) }
+        : {}),
+      ...(this.playGoal ? { playGoal: { ...this.playGoal } } : {}),
+      ...(this.playMaxLives !== 3 ? { playMaxLives: this.playMaxLives } : {}),
+      ...(JSON.stringify(this.playHud) !== JSON.stringify(DEFAULT_PLAY_HUD_CONFIG)
+        ? { playHud: clonePlayHudConfig(this.playHud) }
+        : {}),
+      ...(this.logicGraphs.length > 0
+        ? { logicGraphs: cloneLogicGraphs(this.logicGraphs) }
+        : {}),
       mediciones: this.measurements.map((m) => ({
         kind: m.kind,
         a: { x: m.a.x, y: m.a.y, z: m.a.z },
@@ -11703,15 +26824,26 @@ export class SceneEngine {
         ...(m.c ? { c: { x: m.c.x, y: m.c.y, z: m.c.z } } : {}),
       })),
       ...(notas.length ? { notas } : {}),
-      grupos: this.grupos.map(({ id, nombre, lk, gi, inc }) => ({
-        id,
-        nombre,
-        lk,
-        gi: gi ?? 0,
-        inc: inc ?? 0,
-      })),
+      grupos: this.grupos.map(
+        ({ id, nombre, lk, hidden, gi, inc, isTriggerZone, triggers, motion, collectible, vehicle }) => ({
+          id,
+          nombre,
+          lk,
+          ...(hidden ? { hidden: true } : {}),
+          gi: gi ?? 0,
+          inc: inc ?? 0,
+          ...(isTriggerZone ? { isTriggerZone: true } : {}),
+          ...(triggers?.length ? { triggers: cloneObjectTriggers(triggers) } : {}),
+          ...(motion && motion.mode !== 'none'
+            ? { motion: cloneObjectMotionConfig(motion) }
+            : {}),
+          ...(collectible ? { collectible: cloneCollectibleConfig(collectible) } : {}),
+          ...(vehicle ? { vehicle: cloneVehicleConfig(vehicle) } : {}),
+        })
+      ),
       objs: validObjs.map(
         ({
+          id,
           tipo,
           nombre,
           p,
@@ -11725,12 +26857,27 @@ export class SceneEngine {
           opacity,
           shininess,
           specularColor,
+          surfaceEffect,
+          pbr,
           showDims,
           castShadow,
           showSunRay,
           lk,
+          hidden,
           g,
           col,
+          dyn,
+          climbable,
+          hazard,
+          mass,
+          bounce,
+          isTriggerZone,
+          triggers,
+          motion,
+          collectible,
+          vehicle,
+          npc,
+          resourceNode,
           pts,
           f0,
           sg,
@@ -11739,6 +26886,7 @@ export class SceneEngine {
           tex,
           mesh,
         }) => ({
+          id,
           tipo,
           nombre,
           p: { ...p },
@@ -11752,11 +26900,32 @@ export class SceneEngine {
           opacity: opacity ?? 1,
           shininess: shininess ?? 40,
           specularColor: specularColor || '#ffffff',
+          ...(surfaceEffect && surfaceEffect !== 'none'
+            ? { surfaceEffect }
+            : {}),
+          ...(pbr ? { pbr: clonePbrConfig(pbr) } : {}),
           ...(showDims ? { showDims: true } : {}),
           ...(castShadow ? { castShadow: true } : {}),
           ...(showSunRay ? { showSunRay: true } : {}),
           lk,
+          ...(hidden ? { hidden: true } : {}),
           col: !!col,
+          ...(dyn ? { dyn: true } : {}),
+          ...(climbable ? { climbable: true } : {}),
+          ...(hazard ? { hazard: true } : {}),
+          ...(typeof mass === 'number' && mass !== 1 ? { mass } : {}),
+          ...(typeof bounce === 'number' ? { bounce } : {}),
+          ...(isTriggerZone ? { isTriggerZone: true } : {}),
+          ...(triggers?.length ? { triggers: cloneObjectTriggers(triggers) } : {}),
+          ...(motion && motion.mode !== 'none'
+            ? { motion: cloneObjectMotionConfig(motion) }
+            : {}),
+          ...(collectible ? { collectible: cloneCollectibleConfig(collectible) } : {}),
+          ...(vehicle ? { vehicle: cloneVehicleConfig(vehicle) } : {}),
+          ...(npc ? { npc: cloneNpcConfig(npc) } : {}),
+          ...(resourceNode
+            ? { resourceNode: cloneResourceNodeConfig(resourceNode) }
+            : {}),
           pts: pts ? pts.map((a) => [...a] as [number, number]) : null,
           f0,
           sg,
@@ -11794,22 +26963,64 @@ export class SceneEngine {
     };
   }
 
+  private syncActiveLevelSnapshot(): void {
+    if (this.workspaceMode !== '3d') return;
+    if (!this.levels.length) {
+      this.levels = [
+        {
+          id: `level_${this.levelIdc++}`,
+          name: 'Nivel 1',
+          scene: this.serializeCurrentSingleSheet(),
+        },
+      ];
+      this.activeLevelIndex = 0;
+      return;
+    }
+    const idx = clamp(this.activeLevelIndex, 0, this.levels.length - 1);
+    this.activeLevelIndex = idx;
+    const prev = this.levels[idx];
+    this.levels[idx] = {
+      ...prev,
+      scene: this.serializeCurrentSingleSheet(),
+    };
+  }
+
   public toSerializedScene(): SerializedScene {
     this.syncActiveSheetSnapshot();
+    this.syncActiveLevelSnapshot();
     const core = this.serializeCurrentSingleSheet();
     const imagenes = this.imgsUsadas();
     const mallas = this.mallasUsadas();
 
-    const keyframesPayload = this.keyframes.length
-      ? {
-          keyframes: this.keyframes.map((k) => ({
-            id: k.id,
-            label: k.label,
-            position: { ...k.position },
-            target: { ...k.target },
-          })),
-        }
-      : {};
+    const hasIntroMeta =
+      !!this.kfPlayback.playIntroOnStart ||
+      !!(this.kfPlayback.introTitle && this.kfPlayback.introTitle.trim());
+    const keyframesPayload =
+      this.keyframes.length || hasIntroMeta
+        ? {
+            ...(this.keyframes.length
+              ? {
+                  keyframes: this.keyframes.map((k) => ({
+                    id: k.id,
+                    label: k.label,
+                    position: { ...k.position },
+                    target: { ...k.target },
+                    ...(k.subtitle ? { subtitle: k.subtitle } : {}),
+                    ...(typeof k.durationSec === 'number' && k.durationSec > 0
+                      ? { durationSec: k.durationSec }
+                      : {}),
+                  })),
+                }
+              : {}),
+            ...(this.kfPlayback.playIntroOnStart ? { introEnabled: true } : {}),
+            ...(this.kfPlayback.introTitle?.trim()
+              ? { introTitle: this.kfPlayback.introTitle.trim() }
+              : {}),
+            ...(this.keyframes.length || hasIntroMeta
+              ? { introDurationSec: this.kfPlayback.durationSec }
+              : {}),
+          }
+        : {};
 
     if (this.workspaceMode === '2d') {
       return {
@@ -11829,10 +27040,24 @@ export class SceneEngine {
       };
     }
 
+    const avatarPayload =
+      this.workspaceMode === '3d' &&
+      JSON.stringify(this.playAvatarConfig) !==
+        JSON.stringify(DEFAULT_PLAY_AVATAR_CONFIG)
+        ? { playAvatar: { ...this.playAvatarConfig } }
+        : {};
+
     return {
       ...core,
       ...keyframesPayload,
+      ...avatarPayload,
       mode: '3d',
+      activeLevelIndex: this.activeLevelIndex,
+      levels: this.levels.map((lv) => ({
+        id: lv.id,
+        name: lv.name,
+        scene: lv.scene,
+      })),
       imagenes,
       mallas,
     };
@@ -11867,14 +27092,24 @@ export class SceneEngine {
   public async capturarPNG(): Promise<void> {
     const hh = [this.hl, this.hg, this.hmBox, ...this.hm].filter(Boolean) as THREE.Object3D[];
     const pmWasVisible = this.placementMarker?.visible ?? false;
+    const psmWasVisible = this.playSpawnMarker?.visible ?? false;
+    const pcpWasVisible = this.playCheckpointGroup?.visible ?? false;
+    const pglWasVisible = this.playGoalMarker?.visible ?? false;
     if (this.placementMarker) this.placementMarker.visible = false;
+    if (this.playSpawnMarker) this.playSpawnMarker.visible = false;
+    if (this.playCheckpointGroup) this.playCheckpointGroup.visible = false;
+    if (this.playGoalMarker) this.playGoalMarker.visible = false;
     hh.forEach((x) => (x.visible = false));
+    this.syncSkyToCamera();
 
     this.renderer.render(this.scene, this.camera);
     const url = this.renderer.domElement.toDataURL('image/png');
 
     hh.forEach((x) => (x.visible = true));
     if (this.placementMarker) this.placementMarker.visible = pmWasVisible;
+    if (this.playSpawnMarker) this.playSpawnMarker.visible = psmWasVisible;
+    if (this.playCheckpointGroup) this.playCheckpointGroup.visible = pcpWasVisible;
+    if (this.playGoalMarker) this.playGoalMarker.visible = pglWasVisible;
     this.needsRender = true;
 
     const b = atob(url.split(',')[1]);
@@ -11917,10 +27152,16 @@ export class SceneEngine {
     const hh = [this.hl, this.hg, this.hmBox, ...this.hm].filter(Boolean) as THREE.Object3D[];
     const pmWasVisible = this.placementMarker?.visible ?? false;
     const snapWasVisible = this.snapMarker?.visible ?? false;
+    const psmWasVisible = this.playSpawnMarker?.visible ?? false;
+    const pcpWasVisible = this.playCheckpointGroup?.visible ?? false;
+    const pglWasVisible = this.playGoalMarker?.visible ?? false;
     const prevBg = this.scene.background;
 
     if (this.placementMarker) this.placementMarker.visible = false;
     if (this.snapMarker) this.snapMarker.visible = false;
+    if (this.playSpawnMarker) this.playSpawnMarker.visible = false;
+    if (this.playCheckpointGroup) this.playCheckpointGroup.visible = false;
+    if (this.playGoalMarker) this.playGoalMarker.visible = false;
     hh.forEach((x) => (x.visible = false));
     this.scene.background = new THREE.Color(0xffffff);
 
@@ -12154,6 +27395,9 @@ export class SceneEngine {
     hh.forEach((x) => (x.visible = true));
     if (this.placementMarker) this.placementMarker.visible = pmWasVisible;
     if (this.snapMarker) this.snapMarker.visible = snapWasVisible;
+    if (this.playSpawnMarker) this.playSpawnMarker.visible = psmWasVisible;
+    if (this.playCheckpointGroup) this.playCheckpointGroup.visible = pcpWasVisible;
+    if (this.playGoalMarker) this.playGoalMarker.visible = pglWasVisible;
     this.needsRender = true;
 
     return dataUrl;
@@ -12279,6 +27523,15 @@ export class SceneEngine {
     }
 
     this.dim = dim;
+    this.environment = normalizeEnvironmentConfig(j.environment);
+    this.terrain = cloneTerrainConfig(j.terrain ?? DEFAULT_TERRAIN_CONFIG);
+    this.terrainSculptGrid = decodeSculptOffsets(this.terrain);
+    this.terrainBrushMode = 'none';
+    this.floorGuides = cloneFloorGuidesConfig(j.floorGuides ?? DEFAULT_FLOOR_GUIDES_CONFIG);
+    this.selectedFloorGuideId =
+      this.floorGuides.zones.find((z) => z.id === this.selectedFloorGuideId)?.id ??
+      this.floorGuides.zones[0]?.id ??
+      null;
     this.rebuildSpace();
     this.borrarMediciones(true);
     this.borrarNotas(true);
@@ -12288,7 +27541,7 @@ export class SceneEngine {
     this.marcVis();
     this.selG = null;
     this.colDef = !!j.colDef;
-    this.shadowDef = !!j.shadowDef;
+    this.shadowDef = j.shadowDef !== undefined ? !!j.shadowDef : true;
     this.sunElevationDeg = clampSunElevation(
       typeof j.sunElevationDeg === 'number'
         ? j.sunElevationDeg
@@ -12300,6 +27553,92 @@ export class SceneEngine {
         : DEFAULT_SUN_AZIMUTH_DEG
     );
     this.showSunGuide = !!j.showSunGuide;
+    this.playSpawn =
+      j.playSpawn &&
+      typeof j.playSpawn.x === 'number' &&
+      typeof j.playSpawn.y === 'number' &&
+      typeof j.playSpawn.z === 'number'
+        ? {
+            x: j.playSpawn.x,
+            y: j.playSpawn.y,
+            z: this.terrain.enabled ? j.playSpawn.z : Math.max(0, j.playSpawn.z),
+            ...(typeof j.playSpawn.yaw === 'number' && Number.isFinite(j.playSpawn.yaw)
+              ? { yaw: j.playSpawn.yaw }
+              : {}),
+          }
+        : null;
+    this.placingPlaySpawn = false;
+    this.placingPlayCheckpoint = false;
+    this.placingPlayGoal = false;
+    this.playCheckpoints = Array.isArray(j.playCheckpoints)
+      ? j.playCheckpoints
+          .slice(0, 50)
+          .filter(
+            (cp) =>
+              cp &&
+              typeof cp.x === 'number' &&
+              Number.isFinite(cp.x) &&
+              typeof cp.y === 'number' &&
+              Number.isFinite(cp.y) &&
+              typeof cp.z === 'number' &&
+              Number.isFinite(cp.z)
+          )
+          .map((cp, idx) => ({
+            id:
+              typeof cp.id === 'string' && cp.id.trim()
+                ? cp.id.slice(0, 64)
+                : `cp_${idx + 1}`,
+            name:
+              typeof cp.name === 'string' && cp.name.trim()
+                ? cp.name.slice(0, 40)
+                : `Punto ${idx + 1}`,
+            x: cp.x,
+            y: cp.y,
+            z: Math.max(0, cp.z),
+            ...(typeof cp.yaw === 'number' && Number.isFinite(cp.yaw)
+              ? { yaw: cp.yaw }
+              : {}),
+          }))
+      : [];
+    this.playGoal =
+      j.playGoal &&
+      typeof j.playGoal.x === 'number' &&
+      Number.isFinite(j.playGoal.x) &&
+      typeof j.playGoal.y === 'number' &&
+      Number.isFinite(j.playGoal.y) &&
+      typeof j.playGoal.z === 'number' &&
+      Number.isFinite(j.playGoal.z)
+        ? {
+            x: j.playGoal.x,
+            y: j.playGoal.y,
+            z: Math.max(0, j.playGoal.z),
+            ...(typeof j.playGoal.yaw === 'number' && Number.isFinite(j.playGoal.yaw)
+              ? { yaw: j.playGoal.yaw }
+              : {}),
+          }
+        : null;
+    this.playMaxLives =
+      typeof j.playMaxLives === 'number' && Number.isFinite(j.playMaxLives)
+        ? Math.round(clamp(j.playMaxLives, 1, 5))
+        : 3;
+    this.playHud = normalizePlayHudConfig(j.playHud);
+    this.logicGraphs = normalizeLogicGraphs(j.logicGraphs);
+    this.playModeState.maxLives = this.playMaxLives;
+    this.playModeState.lives = this.playMaxLives;
+    this.playModeState.gameOver = false;
+    this.playModeState.victory = false;
+    this.playModeState.hasGoalInLevel = !!this.playGoal;
+    this.playModeState.activeCheckpointId = null;
+    this.playModeState.activeCheckpointName = null;
+    this.playModeState.checkpointsReached = 0;
+    this.playModeState.checkpointsTotal = this.playCheckpoints.length;
+    this.playModeState.hudConfig = clonePlayHudConfig(this.playHud);
+    this.playModeState.timerMode = this.playHud.timerMode;
+    this.playModeState.timerRemainingSec = this.playHud.timerStartSec;
+    this.playModeState.variables = this.buildPlayVariableViews();
+    this.refreshPlaySpawnMarker();
+    this.refreshPlayCheckpointMarkers();
+    this.refreshPlayGoalMarker();
 
     const gm: Record<number, SceneGroup> = {};
     this.grupos = (j.grupos || []).map(
@@ -12308,16 +27647,29 @@ export class SceneEngine {
           id: x.id,
           nombre: String(x.nombre || 'Grupo'),
           lk: !!x.lk,
+          ...(x.hidden ? { hidden: true } : {}),
           gi: Number.isFinite(x.gi) ? x.gi : 0,
           inc: Number.isFinite(x.inc) ? x.inc : 0,
+          isTriggerZone: !!x.isTriggerZone,
+          triggers: normalizeObjectTriggers(x.triggers),
+          motion: normalizeObjectMotionConfig(x.motion),
+          collectible: normalizeCollectibleConfig(x.collectible),
+          vehicle: normalizeVehicleConfig(x.vehicle),
         })
     );
     this.gcnt = Math.max(0, ...this.grupos.map((g) => +g.id || 0));
 
-    const loadedByIdx: (SceneObject | null)[] = j.objs.map((s) => {
+    this.stopObjMotionPreview();
+    this.stopGroupMotionPreview();
+    this.stopNpcPreview(false);
+    const loadedByIdx: (SceneObject | null)[] = j.objs.map((s, idx) => {
       let o: SceneObject | null = null;
       const st: Partial<SceneObject> = {
         ...s,
+        id:
+          typeof s.id === 'string' && s.id.trim()
+            ? s.id.trim().slice(0, 80)
+            : `obj_${idx + 1}`,
         roll: s.roll || 0,
         opacity:
           typeof s.opacity === 'number' && Number.isFinite(s.opacity)
@@ -12328,9 +27680,33 @@ export class SceneEngine {
             ? clamp(s.shininess, 0, 100)
             : 40,
         specularColor: s.specularColor || '#ffffff',
+        surfaceEffect: this.isAnimatedSurfaceEffect(s.surfaceEffect)
+          ? s.surfaceEffect
+          : 'none',
+        pbr: clonePbrConfig(s.pbr),
         showDims: !!s.showDims,
         castShadow: !!s.castShadow,
         showSunRay: !!s.showSunRay,
+        dyn: !!s.dyn,
+        climbable: !!s.climbable,
+        hazard: !!s.hazard,
+        mass:
+          typeof s.mass === 'number' && Number.isFinite(s.mass)
+            ? clamp(s.mass, 0.2, 50)
+            : 1,
+        bounce:
+          typeof s.bounce === 'number' && Number.isFinite(s.bounce)
+            ? clamp(s.bounce, 0, 0.9)
+            : s.tipo === 'Esfera'
+            ? 0.45
+            : 0.15,
+        isTriggerZone: !!s.isTriggerZone,
+        triggers: normalizeObjectTriggers(s.triggers),
+        motion: normalizeObjectMotionConfig(s.motion),
+        collectible: normalizeCollectibleConfig(s.collectible),
+        vehicle: normalizeVehicleConfig(s.vehicle),
+        npc: normalizeNpcConfig(s.npc),
+        resourceNode: cloneResourceNodeConfig(s.resourceNode),
         g: null,
       };
       if (s.tipo === 'Malla') {
@@ -12351,7 +27727,15 @@ export class SceneEngine {
         o = this.addPrim(s.tipo, st);
       }
       if (o && s.g != null && gm[s.g]) o.g = gm[s.g];
-      if (o && o.tipo === 'Malla') {
+      if (o && o.npc?.enabled) {
+        this.syncObjectNpcRig(o);
+        this.paint(o, false);
+        this.ap(o);
+      } else if (o && o.resourceNode?.enabled) {
+        this.syncObjectResourceRig(o);
+        this.paint(o, false);
+        this.ap(o);
+      } else if (o && o.tipo === 'Malla') {
         const hasMtl = !!(o.mesh && this.meshLib[o.mesh]?.mtl);
         this.paint(o, !hasMtl);
         this.ap(o);
@@ -12386,6 +27770,7 @@ export class SceneEngine {
       );
     });
     this.refreshStickyNotePositions();
+    this.syncEditorVisibility();
     this.refreshLightingAndSunRays();
     this.limpiarGrupos();
     this.elegir(null);
@@ -12393,6 +27778,7 @@ export class SceneEngine {
   }
 
   public async cargarEscena(j: SerializedScene, markDirty = false): Promise<void> {
+    if (this.playModeState.active) this.stopPlayMode(true);
     if (this.meshEdit) this.exitMeshEditMode(false);
     for (const k in this.imgLib) delete this.imgLib[k];
     this.imgc = 0;
@@ -12409,7 +27795,7 @@ export class SceneEngine {
     });
     this.meshc = Math.max(
       0,
-      ...Object.keys(this.meshLib).map((k) => parseInt(k.slice(1)) || 0)
+      ...Object.keys(this.meshLib).map((k) => parseInt(k.replace(/^\D+/, '')) || 0)
     );
 
     if (j.imagenes) {
@@ -12457,14 +27843,73 @@ export class SceneEngine {
       this.sheets = [];
       this.activeSheetIndex = 0;
       this.sheetOrientation = 'portrait';
+      if (j.levels && j.levels.length > 0) {
+        this.levels = j.levels.map((lv, i) => ({
+          id: lv.id || `level_${i + 1}`,
+          name: lv.name || `Nivel ${i + 1}`,
+          scene: lv.scene,
+        }));
+        this.activeLevelIndex = clamp(
+          j.activeLevelIndex ?? 0,
+          0,
+          this.levels.length - 1
+        );
+      } else {
+        this.levels = [
+          {
+            id: 'level_1',
+            name: 'Nivel 1',
+            scene: j,
+          },
+        ];
+        this.activeLevelIndex = 0;
+      }
+      this.levelIdc = this.levels.length + 1;
     }
 
     this.applyWorkspaceControls();
     const targetScene =
       this.workspaceMode === '2d' && this.sheets[this.activeSheetIndex]
         ? this.sheets[this.activeSheetIndex].scene
+        : this.workspaceMode === '3d' && this.levels[this.activeLevelIndex]
+        ? this.levels[this.activeLevelIndex].scene
         : j;
     const fallos = this.loadSingleSheetScene(targetScene);
+    if (
+      this.workspaceMode === '3d' &&
+      typeof j.playMaxLives === 'number' &&
+      Number.isFinite(j.playMaxLives)
+    ) {
+      this.playMaxLives = Math.round(clamp(j.playMaxLives, 1, 5));
+      this.playModeState.maxLives = this.playMaxLives;
+      this.playModeState.lives = this.playMaxLives;
+    }
+    this.playAvatarConfig =
+      this.workspaceMode === '3d' && j.playAvatar
+        ? this.normalizePlayAvatarConfig(j.playAvatar)
+        : { ...DEFAULT_PLAY_AVATAR_CONFIG };
+    if (this.workspaceMode === '3d' && j.playHud) {
+      this.playHud = normalizePlayHudConfig(j.playHud);
+    } else if (this.workspaceMode === '3d' && targetScene.playHud) {
+      this.playHud = normalizePlayHudConfig(targetScene.playHud);
+    } else {
+      this.playHud = clonePlayHudConfig(DEFAULT_PLAY_HUD_CONFIG);
+    }
+    this.logicGraphs =
+      this.workspaceMode === '3d'
+        ? normalizeLogicGraphs(j.logicGraphs ?? targetScene.logicGraphs)
+        : [];
+    this.playModeState.hudConfig = clonePlayHudConfig(this.playHud);
+    this.playModeState.timerMode = this.playHud.timerMode;
+    this.playModeState.timerRemainingSec = this.playHud.timerStartSec;
+    this.playModeState.variables = this.buildPlayVariableViews();
+    this.playModeState.currentLevelIndex = this.activeLevelIndex;
+    this.playModeState.totalLevels =
+      this.workspaceMode === '3d' ? Math.max(1, this.levels.length) : 0;
+    this.playModeState.currentLevelName =
+      this.workspaceMode === '3d'
+        ? this.levels[this.activeLevelIndex]?.name || 'Nivel 1'
+        : '';
 
     this.stopKeyframeAnimation(true);
     this.keyframes = Array.isArray(j.keyframes)
@@ -12482,8 +27927,25 @@ export class SceneEngine {
             label: String(kf.label || `Vista ${idx + 1}`).slice(0, 40),
             position: { ...kf.position },
             target: { ...kf.target },
+            ...(typeof kf.subtitle === 'string' && kf.subtitle.trim()
+              ? { subtitle: kf.subtitle.slice(0, 260) }
+              : {}),
+            ...(typeof kf.durationSec === 'number' &&
+            Number.isFinite(kf.durationSec) &&
+            kf.durationSec > 0
+              ? { durationSec: clamp(kf.durationSec, 0.5, 20) }
+              : {}),
           }))
       : [];
+    this.kfPlayback = {
+      ...this.kfPlayback,
+      playIntroOnStart: !!j.introEnabled,
+      introTitle: typeof j.introTitle === 'string' ? j.introTitle.slice(0, 60) : '',
+      durationSec:
+        typeof j.introDurationSec === 'number' && Number.isFinite(j.introDurationSec)
+          ? clamp(j.introDurationSec, 0.5, 12)
+          : this.kfPlayback.durationSec,
+    };
 
     this.vista(this.workspaceMode === '2d' ? 't' : 'p');
     this.dirty = markDirty;
@@ -12506,13 +27968,73 @@ export class SceneEngine {
     mode: WorkspaceMode = '3d',
     orientation: SheetOrientation = 'portrait'
   ): void {
+    if (this.playModeState.active) this.stopPlayMode(true);
     if (this.meshEdit) this.exitMeshEditMode(false);
     this.stopKeyframeAnimation(true);
     this.keyframes = [];
+    this.kfPlayback = {
+      ...this.kfPlayback,
+      playIntroOnStart: false,
+      introTitle: '',
+      playing: false,
+      paused: false,
+      progress: 0,
+      activeIndex: 0,
+    };
+    this.playIntro = null;
     this.cancelSegmentMode();
     this.cancelNoteMode();
     this.setMarqueeMode(false);
     this.pendingPlacement = null;
+    this.placingPlaySpawn = false;
+    this.placingPlayCheckpoint = false;
+    this.placingPlayGoal = false;
+    this.placingNpcWaypointUid = null;
+    this.playSpawn = null;
+    this.playCheckpoints = [];
+    this.playGoal = null;
+    this.playMaxLives = 3;
+    this.playAvatarConfig = { ...DEFAULT_PLAY_AVATAR_CONFIG };
+    this.playHud = clonePlayHudConfig(DEFAULT_PLAY_HUD_CONFIG);
+    this.logicGraphs = [];
+    this.playVisitedCheckpointIds.clear();
+    this.playActiveCheckpointId = null;
+    this.playModeState.lives = 3;
+    this.playModeState.maxLives = 3;
+    this.playModeState.elapsedTimeSec = 0;
+    this.playModeState.timerMode = this.playHud.timerMode;
+    this.playModeState.timerRemainingSec = this.playHud.timerStartSec;
+    this.playModeState.coinsCollected = 0;
+    this.playModeState.coinsTotal = 0;
+    this.playModeState.keysCollected = 0;
+    this.playModeState.keysTotal = 0;
+    this.playModeState.collectedKeys = [];
+    this.playInventory = [];
+    this.playSelectedInventoryId = null;
+    this.playInventoryOrderCounter = 0;
+    this.playInventoryLevelStart = [];
+    this.playKeyNamesLevelStart = [];
+    this.playKeyEntriesLevelStart = [];
+    this.playInventorySourceObjIds.clear();
+    this.playInventorySourceGroupIds.clear();
+    this.playInventoryTemplates.clear();
+    this.playInventoryGroupTemplates.clear();
+    this.playCollectibleDropCooldowns.clear();
+    this.playCollectibleBuyWarnCooldowns.clear();
+    this.playModeState.inventory = [];
+    this.playModeState.selectedInventoryId = null;
+    this.playModeState.variables = [];
+    this.playModeState.hudConfig = clonePlayHudConfig(this.playHud);
+    this.playModeState.gameOver = false;
+    this.playModeState.victory = false;
+    this.playModeState.hasGoalInLevel = false;
+    this.playModeState.activeCheckpointId = null;
+    this.playModeState.activeCheckpointName = null;
+    this.playModeState.checkpointsReached = 0;
+    this.playModeState.checkpointsTotal = 0;
+    this.refreshPlaySpawnMarker();
+    this.refreshPlayCheckpointMarkers();
+    this.refreshPlayGoalMarker();
     this.hideSnapMarker();
     this.borrarMediciones(true);
     this.borrarNotas(true);
@@ -12529,10 +28051,11 @@ export class SceneEngine {
     this.selG = null;
     this.gcnt = 0;
     this.colDef = false;
-    this.shadowDef = false;
+    this.shadowDef = true;
     this.sunElevationDeg = DEFAULT_SUN_ELEVATION_DEG;
     this.sunAzimuthDeg = DEFAULT_SUN_AZIMUTH_DEG;
     this.showSunGuide = false;
+    this.environment = { ...DEFAULT_ENVIRONMENT_CONFIG };
     this.cnt = 0;
     this.meshLib = {};
     this.meshc = 0;
@@ -12555,11 +28078,28 @@ export class SceneEngine {
           scene: this.serializeCurrentSingleSheet(),
         },
       ];
+      this.levels = [];
+      this.activeLevelIndex = 0;
+      this.playModeState.currentLevelIndex = 0;
+      this.playModeState.totalLevels = 0;
+      this.playModeState.currentLevelName = '';
     } else {
       this.dim = { x: 4, y: 3, z: 2.5 };
       this.paso = 0.5;
       this.sheets = [];
       this.activeSheetIndex = 0;
+      this.levelIdc = 1;
+      this.activeLevelIndex = 0;
+      this.levels = [
+        {
+          id: `level_${this.levelIdc++}`,
+          name: 'Nivel 1',
+          scene: this.serializeCurrentSingleSheet(),
+        },
+      ];
+      this.playModeState.currentLevelIndex = 0;
+      this.playModeState.totalLevels = 1;
+      this.playModeState.currentLevelName = 'Nivel 1';
     }
 
     this.elegir(null);
@@ -12725,6 +28265,1445 @@ export class SceneEngine {
     this.emitState();
   }
 
+  // ==================== Multi-Level Controls (3D Mode) ====================
+
+  private resetEditorModesForLevelSwitch(): void {
+    if (this.meshEdit) this.exitMeshEditMode(true);
+    this.stopKeyframeAnimation(true);
+    this.cancelSegmentMode();
+    this.cancelNoteMode();
+    this.setMarqueeMode(false);
+    this.cancelarColocacion();
+    this.cancelPlacePlaySpawn();
+    this.cancelPlacePlayCheckpoint();
+    this.cancelPlacePlayGoal();
+    this.terminarMedicion();
+    if (this.M !== 'o') this.setCameraMode('o');
+  }
+
+  public switchLevel(index: number): void {
+    if (this.workspaceMode !== '3d' || this.playModeState.active) return;
+    if (index < 0 || index >= this.levels.length || index === this.activeLevelIndex) {
+      return;
+    }
+    this.syncActiveLevelSnapshot();
+    this.resetEditorModesForLevelSwitch();
+    const savedMaxLives = this.playMaxLives;
+    const savedAvatar = { ...this.playAvatarConfig };
+    const savedHud = clonePlayHudConfig(this.playHud);
+    this.activeLevelIndex = index;
+    const next = this.levels[index];
+    this.loadSingleSheetScene(next.scene);
+    this.playMaxLives = savedMaxLives;
+    this.playAvatarConfig = savedAvatar;
+    this.playHud = savedHud;
+    this.playModeState.maxLives = savedMaxLives;
+    this.playModeState.lives = savedMaxLives;
+    this.playModeState.hudConfig = clonePlayHudConfig(savedHud);
+    this.playModeState.timerMode = savedHud.timerMode;
+    this.playModeState.timerRemainingSec = savedHud.timerStartSec;
+    this.playModeState.variables = this.buildPlayVariableViews();
+    this.playModeState.currentLevelIndex = index;
+    this.playModeState.totalLevels = this.levels.length;
+    this.playModeState.currentLevelName = next.name;
+    this.vista('p');
+    this.histReset();
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitMeasureLabels();
+    this.emitStickyNoteViews();
+    this.emitState();
+  }
+
+  public addLevel(): void {
+    if (this.workspaceMode !== '3d' || this.playModeState.active) return;
+    if (this.levels.length >= 30) {
+      this.callbacks.onToast('warning', 'Máximo 30 niveles por archivo.');
+      return;
+    }
+    this.syncActiveLevelSnapshot();
+    const newLevel: LevelSerialized = {
+      id: `level_${this.levelIdc++}_${Date.now().toString(36)}`,
+      name: `Nivel ${this.levels.length + 1}`,
+      scene: {
+        v: 2,
+        dim: { ...this.dim },
+        colDef: this.colDef,
+        shadowDef: this.shadowDef,
+        sunElevationDeg: this.sunElevationDeg,
+        sunAzimuthDeg: this.sunAzimuthDeg,
+        showSunGuide: this.showSunGuide,
+        environment: { ...this.environment },
+        playMaxLives: this.playMaxLives,
+        playHud: clonePlayHudConfig(this.playHud),
+        mediciones: [],
+        grupos: [],
+        objs: [],
+      },
+    };
+    this.levels.push(newLevel);
+    const nextIdx = this.levels.length - 1;
+    this.resetEditorModesForLevelSwitch();
+    const savedMaxLives = this.playMaxLives;
+    const savedAvatar = { ...this.playAvatarConfig };
+    const savedHud = clonePlayHudConfig(this.playHud);
+    this.activeLevelIndex = nextIdx;
+    this.loadSingleSheetScene(newLevel.scene);
+    this.playMaxLives = savedMaxLives;
+    this.playAvatarConfig = savedAvatar;
+    this.playHud = savedHud;
+    this.playModeState.maxLives = savedMaxLives;
+    this.playModeState.lives = savedMaxLives;
+    this.playModeState.hudConfig = clonePlayHudConfig(savedHud);
+    this.playModeState.timerMode = savedHud.timerMode;
+    this.playModeState.timerRemainingSec = savedHud.timerStartSec;
+    this.playModeState.variables = this.buildPlayVariableViews();
+    this.playModeState.currentLevelIndex = nextIdx;
+    this.playModeState.totalLevels = this.levels.length;
+    this.playModeState.currentLevelName = newLevel.name;
+    this.vista('p');
+    this.histReset();
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitMeasureLabels();
+    this.emitStickyNoteViews();
+    this.emitState();
+  }
+
+  public duplicateLevel(index: number): void {
+    if (this.workspaceMode !== '3d' || this.playModeState.active) return;
+    if (index < 0 || index >= this.levels.length) return;
+    if (this.levels.length >= 30) {
+      this.callbacks.onToast('warning', 'Máximo 30 niveles por archivo.');
+      return;
+    }
+    this.syncActiveLevelSnapshot();
+    const src = this.levels[index];
+    const clonedScene = JSON.parse(JSON.stringify(src.scene)) as SerializedScene;
+    const dup: LevelSerialized = {
+      id: `level_${this.levelIdc++}_${Date.now().toString(36)}`,
+      name: `${src.name} (copia)`,
+      scene: clonedScene,
+    };
+    this.levels.splice(index + 1, 0, dup);
+    this.resetEditorModesForLevelSwitch();
+    const savedMaxLives = this.playMaxLives;
+    const savedAvatar = { ...this.playAvatarConfig };
+    const savedHud = clonePlayHudConfig(this.playHud);
+    this.activeLevelIndex = index + 1;
+    this.loadSingleSheetScene(dup.scene);
+    this.playMaxLives = savedMaxLives;
+    this.playAvatarConfig = savedAvatar;
+    this.playHud = savedHud;
+    this.playModeState.maxLives = savedMaxLives;
+    this.playModeState.lives = savedMaxLives;
+    this.playModeState.hudConfig = clonePlayHudConfig(savedHud);
+    this.playModeState.timerMode = savedHud.timerMode;
+    this.playModeState.timerRemainingSec = savedHud.timerStartSec;
+    this.playModeState.variables = this.buildPlayVariableViews();
+    this.playModeState.currentLevelIndex = this.activeLevelIndex;
+    this.playModeState.totalLevels = this.levels.length;
+    this.playModeState.currentLevelName = dup.name;
+    this.vista('p');
+    this.histReset();
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitMeasureLabels();
+    this.emitStickyNoteViews();
+    this.emitState();
+  }
+
+  public renameLevel(index: number, name: string): void {
+    if (this.workspaceMode !== '3d' || this.playModeState.active) return;
+    if (index < 0 || index >= this.levels.length) return;
+    const clean = String(name || '').trim().slice(0, 64);
+    if (!clean) return;
+    this.levels[index].name = clean;
+    if (index === this.activeLevelIndex) {
+      this.playModeState.currentLevelName = clean;
+    }
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public deleteLevel(index: number): void {
+    if (
+      this.workspaceMode !== '3d' ||
+      this.playModeState.active ||
+      this.levels.length <= 1
+    ) {
+      return;
+    }
+    if (index < 0 || index >= this.levels.length) return;
+    this.syncActiveLevelSnapshot();
+    const wasActive = index === this.activeLevelIndex;
+    this.levels.splice(index, 1);
+    const savedMaxLives = this.playMaxLives;
+    const savedAvatar = { ...this.playAvatarConfig };
+    const savedHud = clonePlayHudConfig(this.playHud);
+    if (wasActive) {
+      this.resetEditorModesForLevelSwitch();
+      this.activeLevelIndex = Math.min(index, this.levels.length - 1);
+      const next = this.levels[this.activeLevelIndex];
+      this.loadSingleSheetScene(next.scene);
+      this.playMaxLives = savedMaxLives;
+      this.playAvatarConfig = savedAvatar;
+      this.playHud = savedHud;
+      this.playModeState.maxLives = savedMaxLives;
+      this.playModeState.lives = savedMaxLives;
+      this.playModeState.hudConfig = clonePlayHudConfig(savedHud);
+      this.playModeState.timerMode = savedHud.timerMode;
+      this.playModeState.timerRemainingSec = savedHud.timerStartSec;
+      this.playModeState.variables = this.buildPlayVariableViews();
+      this.vista('p');
+      this.histReset();
+    } else if (index < this.activeLevelIndex) {
+      this.activeLevelIndex -= 1;
+    }
+    this.playModeState.currentLevelIndex = this.activeLevelIndex;
+    this.playModeState.totalLevels = this.levels.length;
+    this.playModeState.currentLevelName =
+      this.levels[this.activeLevelIndex]?.name || 'Nivel 1';
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitMeasureLabels();
+    this.emitStickyNoteViews();
+    this.emitState();
+  }
+
+  public moveLevel(index: number, dir: -1 | 1): void {
+    if (this.workspaceMode !== '3d' || this.playModeState.active) return;
+    const target = index + dir;
+    if (index < 0 || index >= this.levels.length) return;
+    if (target < 0 || target >= this.levels.length) return;
+    this.syncActiveLevelSnapshot();
+    const [moved] = this.levels.splice(index, 1);
+    this.levels.splice(target, 0, moved);
+    if (this.activeLevelIndex === index) {
+      this.activeLevelIndex = target;
+    } else if (this.activeLevelIndex === target) {
+      this.activeLevelIndex = index;
+    }
+    this.playModeState.currentLevelIndex = this.activeLevelIndex;
+    this.playModeState.totalLevels = this.levels.length;
+    this.playModeState.currentLevelName =
+      this.levels[this.activeLevelIndex]?.name || 'Nivel 1';
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  // ==================== Layers, Interior Section Cut & Performance ====================
+
+  private isObjEditorHidden(o: SceneObject): boolean {
+    return !!o.hidden || !!o.g?.hidden;
+  }
+
+  private getActiveSectionCutPlanes(): THREE.Plane[] {
+    if (!this.sectionCutEnabled || this.playModeState.active || this.workspaceMode !== '3d') {
+      return [];
+    }
+    this.sectionCutPlane.set(new THREE.Vector3(0, -1, 0), this.sectionCutZ);
+    return [this.sectionCutPlane];
+  }
+
+  private applySectionCutToObject(o: SceneObject, planes: THREE.Plane[]): void {
+    const active = planes.length > 0;
+    const applyMat = (m: THREE.Material) => {
+      const prev = Array.isArray(m.clippingPlanes) && m.clippingPlanes.length > 0;
+      m.clippingPlanes = active ? planes : null;
+      if (prev !== active) {
+        m.needsUpdate = true;
+      }
+    };
+    o.h.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh || (child as THREE.LineSegments).isLineSegments) {
+        const mat = (child as THREE.Mesh).material;
+        if (Array.isArray(mat)) {
+          mat.forEach(applyMat);
+        } else if (mat) {
+          applyMat(mat);
+        }
+      }
+    });
+  }
+
+  private applySectionCutToObjects(planes: THREE.Plane[]): void {
+    this.objs.forEach((o) => this.applySectionCutToObject(o, planes));
+  }
+
+  private syncEditorVisibility(): void {
+    if (this.playModeState.active) {
+      this.objs.forEach((o) => {
+        o.h.visible = !this.playHiddenObjIds.has(o.id);
+      });
+      this.applySectionCutToObjects([]);
+      return;
+    }
+    this.objs.forEach((o) => {
+      o.h.visible = !this.isObjEditorHidden(o);
+    });
+    if (this.sel && this.isObjEditorHidden(this.sel)) {
+      this.elegir(null);
+    } else if (this.selG && this.selG.hidden) {
+      this.elegir(null);
+    }
+    this.applySectionCutToObjects(this.getActiveSectionCutPlanes());
+    this.markShadowDirty();
+    this.needsRender = true;
+  }
+
+  public toggleObjectHidden(uid: number): void {
+    const o = this.objs.find((x) => this.uidOf(x) === uid);
+    if (!o) return;
+    o.hidden = !o.hidden;
+    this.syncEditorVisibility();
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public toggleGroupHidden(gid: number): void {
+    const g = this.grupos.find((x) => x.id === gid);
+    if (!g) return;
+    g.hidden = !g.hidden;
+    this.syncEditorVisibility();
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public toggleGroupLockById(gid: number): void {
+    const g = this.grupos.find((x) => x.id === gid);
+    if (!g) return;
+    g.lk = !g.lk;
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public soloGroupLayer(gid: number): void {
+    const target = this.grupos.find((x) => x.id === gid);
+    if (!target) return;
+    const alreadySolo =
+      !target.hidden &&
+      this.grupos.every((g) => g.id === gid || !!g.hidden) &&
+      this.objs.every((o) => (o.g?.id === gid ? !o.hidden : !!o.hidden));
+    if (alreadySolo) {
+      this.showAllEditorObjects();
+      return;
+    }
+    this.grupos.forEach((g) => {
+      g.hidden = g.id !== gid;
+    });
+    this.objs.forEach((o) => {
+      if (o.g?.id === gid) {
+        o.hidden = false;
+      } else if (!o.g) {
+        o.hidden = true;
+      }
+    });
+    this.syncEditorVisibility();
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public showAllEditorObjects(): void {
+    this.grupos.forEach((g) => {
+      g.hidden = false;
+    });
+    this.objs.forEach((o) => {
+      o.hidden = false;
+    });
+    this.syncEditorVisibility();
+    this.dirty = true;
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public setSectionCut(enabled: boolean, cutZ?: number): void {
+    this.sectionCutEnabled = !!enabled;
+    if (typeof cutZ === 'number' && Number.isFinite(cutZ)) {
+      this.sectionCutZ = clamp(cutZ, 0.2, Math.max(0.5, this.dim.z));
+    } else if (this.sectionCutEnabled) {
+      this.sectionCutZ = clamp(this.sectionCutZ, 0.2, Math.max(0.5, this.dim.z));
+    }
+    this.sectionCutPlane.set(new THREE.Vector3(0, -1, 0), this.sectionCutZ);
+    const useCut = this.sectionCutEnabled && !this.playModeState.active && this.workspaceMode === '3d';
+    this.applySectionCutToObjects(useCut ? [this.sectionCutPlane] : []);
+    this.needsRender = true;
+    this.emitState();
+  }
+
+  public setPerformanceMode(enabled: boolean): void {
+    const next = !!enabled;
+    if (this.performanceMode === next) return;
+    this.performanceMode = next;
+    if (this.renderer) {
+      const targetPr =
+        next || this.isSwGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+      this.renderer.setPixelRatio(targetPr);
+      const w = this.container.clientWidth || 1;
+      const h = this.container.clientHeight || 1;
+      this.renderer.setSize(w, h);
+    }
+    this.refreshLightingAndSunRays();
+    this.needsRender = true;
+    this.emitState();
+    this.callbacks.onToast(
+      'info',
+      next
+        ? 'Modo rendimiento activado: sombras y guías solares pausadas para mover escenas grandes más fluido.'
+        : 'Modo visual completo restaurado.'
+    );
+  }
+
+  // ==================== Hybrid Terrain (Trig Waves + Sculpt Brush + Texture) ====================
+
+  private disposeTerrainTextures(): void {
+    this.terrainOwnedTextures.forEach((t) => t.dispose());
+    this.terrainOwnedTextures = [];
+  }
+
+  public sampleTerrainWorldY(worldX: number, worldZ: number): number {
+    if (!this.terrain.enabled || this.workspaceMode !== '3d') return 0;
+    const ux = clamp(worldX, 0, this.dim.x);
+    const uy = clamp(-worldZ, 0, this.dim.y);
+    return sampleTerrainHeight(
+      ux,
+      uy,
+      this.dim.x,
+      this.dim.y,
+      this.terrain,
+      this.terrainSculptGrid
+    );
+  }
+
+  private computeTerrainSlopeTilt(
+    worldX: number,
+    worldZ: number,
+    yawRad: number,
+    forwardProbe = 0.75,
+    sideProbe = 0.45
+  ): { pitch: number; roll: number } {
+    if (!this.terrain.enabled || this.workspaceMode !== '3d') {
+      return { pitch: 0, roll: 0 };
+    }
+    const fwdX = -Math.sin(yawRad);
+    const fwdZ = -Math.cos(yawRad);
+    const rightX = Math.cos(yawRad);
+    const rightZ = -Math.sin(yawRad);
+    const hFront = this.sampleTerrainWorldY(
+      worldX + fwdX * forwardProbe,
+      worldZ + fwdZ * forwardProbe
+    );
+    const hBack = this.sampleTerrainWorldY(
+      worldX - fwdX * forwardProbe,
+      worldZ - fwdZ * forwardProbe
+    );
+    const hRight = this.sampleTerrainWorldY(
+      worldX + rightX * sideProbe,
+      worldZ + rightZ * sideProbe
+    );
+    const hLeft = this.sampleTerrainWorldY(
+      worldX - rightX * sideProbe,
+      worldZ - rightZ * sideProbe
+    );
+    const pitch = clamp(Math.atan2(hFront - hBack, 2 * forwardProbe), -0.58, 0.58);
+    const roll = clamp(Math.atan2(hRight - hLeft, 2 * sideProbe), -0.58, 0.58);
+    return { pitch, roll };
+  }
+
+  private buildSpaceGridGeometry(
+    L: number,
+    W: number,
+    gridStep: number,
+    conformToTerrain: boolean
+  ): THREE.BufferGeometry {
+    const P: number[] = [];
+    const sub = conformToTerrain
+      ? Math.max(10, Math.min(20, Math.round(this.terrain.segments || 32)))
+      : 1;
+    for (let i = 0; i <= L + 1e-9; i += gridStep) {
+      const x = Math.min(L, i);
+      for (let s = 0; s < sub; s++) {
+        const y0 = (s / sub) * W;
+        const y1 = ((s + 1) / sub) * W;
+        const z0 = conformToTerrain
+          ? sampleTerrainHeight(x, y0, L, W, this.terrain, this.terrainSculptGrid) + 0.012
+          : 0.006;
+        const z1 = conformToTerrain
+          ? sampleTerrainHeight(x, y1, L, W, this.terrain, this.terrainSculptGrid) + 0.012
+          : 0.006;
+        P.push(x, z0, -y0, x, z1, -y1);
+      }
+    }
+    for (let j = 0; j <= W + 1e-9; j += gridStep) {
+      const y = Math.min(W, j);
+      for (let s = 0; s < sub; s++) {
+        const x0 = (s / sub) * L;
+        const x1 = ((s + 1) / sub) * L;
+        const z0 = conformToTerrain
+          ? sampleTerrainHeight(x0, y, L, W, this.terrain, this.terrainSculptGrid) + 0.012
+          : 0.006;
+        const z1 = conformToTerrain
+          ? sampleTerrainHeight(x1, y, L, W, this.terrain, this.terrainSculptGrid) + 0.012
+          : 0.006;
+        P.push(x0, z0, -y, x1, z1, -y);
+      }
+    }
+    const gg = new THREE.BufferGeometry();
+    gg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    return gg;
+  }
+
+  private buildTerrainMaterial(dark: boolean): THREE.MeshStandardMaterial {
+    this.disposeTerrainTextures();
+    const maxAniso = this.renderer ? this.renderer.capabilities.getMaxAnisotropy() : 1;
+    const rep = Math.max(0.5, this.terrain.textureRepeat || 4);
+    const defaultCol = dark ? '#3f5a44' : '#7ba668';
+    const baseHex = this.terrain.color?.trim() || defaultCol;
+    const mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(this.terrain.textureImageId ? '#ffffff' : baseHex),
+      roughness: 0.9,
+      metalness: 0,
+      side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+
+    if (this.terrain.textureImageId && this.imgLib[this.terrain.textureImageId]) {
+      const entry = this.imgLib[this.terrain.textureImageId];
+      if (entry.el && entry.el.complete && entry.el.naturalWidth > 0) {
+        const map = new THREE.Texture(entry.el);
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.wrapS = THREE.RepeatWrapping;
+        map.wrapT = THREE.RepeatWrapping;
+        map.repeat.set(rep, rep);
+        map.anisotropy = maxAniso;
+        map.needsUpdate = true;
+        mat.map = map;
+        if (this.terrain.color?.trim()) {
+          mat.color.set(this.terrain.color.trim());
+        }
+        this.terrainOwnedTextures.push(map);
+        return mat;
+      }
+    }
+
+    if (this.terrain.pbrPreset) {
+      const def = getPbrPresetDef(this.terrain.pbrPreset);
+      const canvases = getProceduralPbrCanvases(this.terrain.pbrPreset);
+      if (def && canvases) {
+        const makeTex = (canvas: HTMLCanvasElement, srgb: boolean) => {
+          const t = new THREE.CanvasTexture(canvas);
+          if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+          t.wrapS = THREE.RepeatWrapping;
+          t.wrapT = THREE.RepeatWrapping;
+          t.repeat.set(rep, rep);
+          t.anisotropy = maxAniso;
+          t.needsUpdate = true;
+          this.terrainOwnedTextures.push(t);
+          return t;
+        };
+        mat.map = makeTex(canvases.albedoCanvas, true);
+        mat.normalMap = makeTex(canvases.normalCanvas, false);
+        mat.normalScale.set(def.normalScale * 0.75, def.normalScale * 0.75);
+        mat.roughnessMap = makeTex(canvases.roughnessCanvas, false);
+        mat.roughness = def.roughness;
+        mat.metalness = def.metalness;
+        mat.color.set(this.terrain.color?.trim() || def.defaultColor);
+      }
+    }
+    return mat;
+  }
+
+  private refreshTerrainMaterial(): void {
+    if (!this.terrainMesh) return;
+    const oldMat = this.terrainMesh.material;
+    this.terrainMesh.material = this.buildTerrainMaterial(this.theme === 'dark');
+    if (Array.isArray(oldMat)) oldMat.forEach((m) => m.dispose());
+    else oldMat.dispose();
+    this.needsRender = true;
+  }
+
+  private updateTerrainMeshVertices(): void {
+    if (!this.terrainMesh) return;
+    const geo = this.terrainMesh.geometry as THREE.BufferGeometry;
+    const posAttr = geo.attributes.position as THREE.BufferAttribute;
+    const { x: L, y: W } = this.dim;
+    const halfL = L * 0.5;
+    const halfW = W * 0.5;
+    for (let i = 0; i < posAttr.count; i++) {
+      const lx = posAttr.getX(i);
+      const lz = posAttr.getZ(i);
+      const ux = clamp(lx + halfL, 0, L);
+      const uy = clamp(halfW - lz, 0, W);
+      const h = sampleTerrainHeight(ux, uy, L, W, this.terrain, this.terrainSculptGrid);
+      posAttr.setY(i, h);
+    }
+    posAttr.needsUpdate = true;
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    geo.computeBoundingBox();
+  }
+
+  private refreshTerrainDeformationFast(updateGrid = true): void {
+    this.updateTerrainMeshVertices();
+    if (updateGrid && this.terrainGridLines) {
+      const gridStep =
+        Math.max(this.dim.x, this.dim.y) > 400
+          ? 5
+          : Math.max(this.dim.x, this.dim.y) > 220
+          ? 2
+          : 1;
+      const oldGeo = this.terrainGridLines.geometry;
+      this.terrainGridLines.geometry = this.buildSpaceGridGeometry(
+        this.dim.x,
+        this.dim.y,
+        gridStep,
+        true
+      );
+      oldGeo.dispose();
+    }
+    if (updateGrid && this.floorGuides.enabled && this.floorGuides.zones.length > 0) {
+      this.rebuildFloorGuides();
+    }
+    if (this.playSpawn && !this.placingPlaySpawn) {
+      this.refreshPlaySpawnMarker();
+    }
+    this.needsRender = true;
+  }
+
+  private pickTerrainSurfacePoint(e: PointerEvent): Vec3 | null {
+    this.ptr(e);
+    if (this.terrainMesh) {
+      const hits = this.ray.intersectObject(this.terrainMesh, false);
+      if (hits.length) {
+        const pt = hits[0].point;
+        return {
+          x: clamp(pt.x, 0, this.dim.x),
+          y: clamp(-pt.z, 0, this.dim.y),
+          z: pt.y,
+        };
+      }
+    }
+    const f = this.pickFloorPlanePoint(e);
+    if (!f) return null;
+    const x = clamp(f.x, 0, this.dim.x);
+    const y = clamp(-f.z, 0, this.dim.y);
+    return {
+      x,
+      y,
+      z: sampleTerrainHeight(x, y, this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid),
+    };
+  }
+
+  private ensureTerrainBrushCursor(): THREE.Mesh {
+    if (!this.terrainBrushCursor) {
+      const ringGeo = new THREE.RingGeometry(0.92, 1.0, 48).rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      });
+      this.terrainBrushCursor = new THREE.Mesh(ringGeo, ringMat);
+      this.terrainBrushCursor.renderOrder = 25;
+      this.terrainBrushCursor.raycast = () => {};
+      this.terrainBrushCursor.visible = false;
+      this.scene.add(this.terrainBrushCursor);
+    }
+    return this.terrainBrushCursor;
+  }
+
+  private updateTerrainBrushCursor(e: PointerEvent): void {
+    const cursor = this.ensureTerrainBrushCursor();
+    const hit = this.pickTerrainSurfacePoint(e);
+    if (!hit || !this.terrain.enabled || this.terrainBrushMode === 'none') {
+      cursor.visible = false;
+      this.needsRender = true;
+      return;
+    }
+    const colMap: Record<TerrainBrushMode, number> = {
+      none: 0x38bdf8,
+      raise: 0x22c55e,
+      lower: 0xef4444,
+      smooth: 0x38bdf8,
+      flatten: 0xf59e0b,
+    };
+    (cursor.material as THREE.MeshBasicMaterial).color.setHex(colMap[this.terrainBrushMode]);
+    cursor.scale.setScalar(Math.max(0.25, this.terrainBrushRadius));
+    cursor.position.set(hit.x, hit.z + 0.04, -hit.y);
+    cursor.visible = true;
+    this.needsRender = true;
+  }
+
+  public setTerrainEnabled(enabled: boolean): void {
+    const next = !!enabled;
+    if (this.terrain.enabled === next) return;
+    this.terrain.enabled = next;
+    if (!next) {
+      this.terrainBrushMode = 'none';
+      if (this.terrainBrushCursor) this.terrainBrushCursor.visible = false;
+    }
+    this.dirty = true;
+    this.rebuildSpace();
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public applyTerrainPreset(preset: TerrainPresetId): void {
+    const def = getTerrainPresetDef(preset);
+    this.terrain = {
+      ...this.terrain,
+      enabled: true,
+      preset: def.id,
+      amplitude: def.amplitude,
+      frequency: def.frequency,
+      rotationDeg: def.rotationDeg,
+      flatRadius: def.flatRadius,
+      color: this.terrain.textureImageId ? this.terrain.color : def.suggestedColor,
+      pbrPreset: this.terrain.textureImageId ? this.terrain.pbrPreset : def.suggestedPbr,
+    };
+    this.dirty = true;
+    this.rebuildSpace();
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public updateTerrainConfig(patch: Partial<TerrainConfig>, commit = false): void {
+    const prevSegs = this.terrain.segments;
+    const prevMatKey = `${this.terrain.color}|${this.terrain.pbrPreset ?? ''}|${this.terrain.textureImageId ?? ''}|${this.terrain.textureRepeat}`;
+    this.terrain = cloneTerrainConfig({
+      ...this.terrain,
+      ...patch,
+      sculptOffsets: this.terrain.sculptOffsets,
+    });
+    const nextMatKey = `${this.terrain.color}|${this.terrain.pbrPreset ?? ''}|${this.terrain.textureImageId ?? ''}|${this.terrain.textureRepeat}`;
+    this.dirty = true;
+    if (!this.terrainMesh || prevSegs !== this.terrain.segments) {
+      this.rebuildSpace();
+    } else {
+      this.refreshTerrainDeformationFast();
+      if (prevMatKey !== nextMatKey) this.refreshTerrainMaterial();
+      if (this.horizonGroundMesh) {
+        const tB = getTerrainHeightBounds(this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid);
+        this.horizonGroundMesh.position.y = Math.min(-0.04, tB.minY - 0.04);
+      }
+    }
+    if (commit) this.scheduleCommit();
+    else this.planAutoSave();
+    this.emitState();
+  }
+
+  public async setTerrainTextureImage(file: File): Promise<void> {
+    try {
+      const dataUrl = await imageFileToResizedDataUrl(file);
+      const id = `i${++this.imgc}`;
+      this.terrain.enabled = true;
+      this.terrain.textureImageId = id;
+      this.terrain.color = '#ffffff';
+      await this.nuevaImg(id, dataUrl, file.name || 'textura-piso');
+      this.dirty = true;
+      if (!this.terrainMesh) this.rebuildSpace();
+      else this.refreshTerrainMaterial();
+      this.commit();
+      this.planAutoSave();
+      this.emitState();
+      this.callbacks.onToast('success', 'Textura aplicada al piso del escenario.');
+    } catch {
+      this.callbacks.onToast('error', 'No se pudo cargar la textura del piso.');
+    }
+  }
+
+  public clearTerrainTextureImage(): void {
+    if (!this.terrain.textureImageId) return;
+    this.terrain.textureImageId = null;
+    this.dirty = true;
+    this.refreshTerrainMaterial();
+    this.commit();
+    this.emitState();
+  }
+
+  public setTerrainBrush(
+    mode: TerrainBrushMode,
+    radius?: number,
+    strength?: number
+  ): void {
+    this.terrainBrushMode = mode;
+    if (typeof radius === 'number' && Number.isFinite(radius)) {
+      this.terrainBrushRadius = clamp(radius, 0.5, Math.max(4, Math.max(this.dim.x, this.dim.y) * 0.6));
+    }
+    if (typeof strength === 'number' && Number.isFinite(strength)) {
+      this.terrainBrushStrength = clamp(strength, 0.05, 1.0);
+    }
+    if (mode !== 'none' && !this.terrain.enabled) {
+      this.terrain.enabled = true;
+      this.rebuildSpace();
+    }
+    if (mode === 'none' && this.terrainBrushCursor) {
+      this.terrainBrushCursor.visible = false;
+    }
+    this.needsRender = true;
+    this.emitState();
+  }
+
+  public clearTerrainSculpt(): void {
+    this.terrainSculptGrid.fill(0);
+    this.terrain.sculptOffsets = undefined;
+    this.dirty = true;
+    this.refreshTerrainDeformationFast();
+    this.commit();
+    this.emitState();
+    this.callbacks.onToast('info', 'Esculpido manual limpiado.');
+  }
+
+  public resetTerrainFlat(): void {
+    this.terrainSculptGrid.fill(0);
+    this.terrain = cloneTerrainConfig({
+      ...this.terrain,
+      preset: 'flat',
+      amplitude: 0,
+      flatRadius: 0,
+      sculptOffsets: undefined,
+    });
+    this.dirty = true;
+    this.rebuildSpace();
+    this.commit();
+    this.emitState();
+  }
+
+  public addFloorPlaneObject(): void {
+    if (this.workspaceMode !== '3d') return;
+    const L = Math.max(0.5, this.dim.x);
+    const W = Math.max(0.5, this.dim.y);
+    const floorColor = this.terrain.color?.trim() || (this.theme === 'dark' ? '#4f5d52' : '#8fb384');
+    const pbrPreset = this.terrain.pbrPreset;
+    const texConfig: TextureConfig | null = this.terrain.textureImageId
+      ? {
+          k: 'img',
+          img: this.terrain.textureImageId,
+          modo: 'ajustar',
+          ix: 0,
+          iy: 0,
+          iw: 1,
+          ih: 1,
+        }
+      : null;
+
+    const pbrDef = pbrPreset ? getPbrPresetDef(pbrPreset) : null;
+    const obj = this.addPrim('Cubo', {
+      nombre: 'Plano de piso',
+      p: { x: +(L / 2).toFixed(4), y: +(W / 2).toFixed(4), z: 0 },
+      d: { x: +L.toFixed(4), y: +W.toFixed(4), z: 0.02 },
+      co: floorColor,
+      col: true,
+      castShadow: false,
+      tex: texConfig,
+      ...(pbrPreset && !texConfig
+        ? {
+            pbr: {
+              preset: pbrPreset,
+              albedoMap: null,
+              normalMap: null,
+              roughnessMap: null,
+              metalnessMap: null,
+              aoMap: null,
+              normalScale: pbrDef?.normalScale ?? 1,
+              metalness: pbrDef?.metalness ?? 0,
+              roughness: pbrDef?.roughness ?? 0.85,
+              repeat: this.terrain.textureRepeat || 4,
+            },
+          }
+        : {}),
+    });
+    if (obj) {
+      this.paint(obj, false);
+      this.ap(obj);
+      this.elegir(obj, null);
+      this.dirty = true;
+      this.commit();
+      this.planAutoSave();
+      this.emitState();
+      this.callbacks.onToast(
+        'success',
+        'Plano de piso agregado: elegí la textura, color o imagen en Aspecto.'
+      );
+    }
+  }
+
+  // ==================== Floor Placement Guides (Zones) ====================
+
+  private disposeFloorGuidesGroup(): void {
+    this.floorGuidesTextures.forEach((t) => t.dispose());
+    this.floorGuidesTextures = [];
+    if (!this.floorGuidesGroup) return;
+    this.floorGuidesGroup.traverse((child) => {
+      const obj = child as THREE.Mesh | THREE.Line | THREE.Sprite;
+      if ('geometry' in obj && obj.geometry) {
+        obj.geometry.dispose();
+      }
+      if ('material' in obj && obj.material) {
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+    this.scene.remove(this.floorGuidesGroup);
+    this.floorGuidesGroup = null;
+  }
+
+  private refreshFloorGuidesVisibility(): void {
+    if (!this.floorGuidesGroup) return;
+    const showInMode =
+      this.floorGuides.enabled &&
+      (!this.playModeState.active || this.floorGuides.showInPlay);
+    this.floorGuidesGroup.visible = showInMode;
+    this.needsRender = true;
+  }
+
+  private sampleFloorGuideWorldY(ux: number, uy: number): number {
+    const base =
+      this.terrain.enabled && this.workspaceMode === '3d'
+        ? sampleTerrainHeight(ux, uy, this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid)
+        : 0;
+    return base + (this.workspaceMode === '2d' ? 0.004 : 0.028);
+  }
+
+  private buildFloorGuideLabelTexture(zone: FloorGuideZone): {
+    texture: THREE.CanvasTexture;
+    aspect: number;
+  } {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    const title = (zone.label || 'Zona').slice(0, 26);
+    const dims =
+      zone.shape === 'circle'
+        ? `Ø ${zone.width.toFixed(1).replace(/\.0$/, '')} m`
+        : `${zone.width.toFixed(1).replace(/\.0$/, '')} × ${zone.depth.toFixed(1).replace(/\.0$/, '')} m`;
+
+    if (ctx) {
+      ctx.font = '700 28px system-ui, -apple-system, sans-serif';
+      const titleW = ctx.measureText(title).width;
+      ctx.font = '500 20px system-ui, -apple-system, sans-serif';
+      const dimsW = ctx.measureText(dims).width;
+      const cw = Math.max(180, Math.min(512, Math.ceil(Math.max(titleW, dimsW) + 56)));
+      const ch = 82;
+      canvas.width = cw;
+      canvas.height = ch;
+
+      // Dark high-contrast pill background with colored border
+      const r = 16;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+      ctx.beginPath();
+      ctx.moveTo(r, 2);
+      ctx.lineTo(cw - r, 2);
+      ctx.quadraticCurveTo(cw - 2, 2, cw - 2, r);
+      ctx.lineTo(cw - 2, ch - r);
+      ctx.quadraticCurveTo(cw - 2, ch - 2, cw - r, ch - 2);
+      ctx.lineTo(r, ch - 2);
+      ctx.quadraticCurveTo(2, ch - 2, 2, ch - r);
+      ctx.lineTo(2, r);
+      ctx.quadraticCurveTo(2, 2, r, 2);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = zone.color || '#38bdf8';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Accent dot
+      ctx.fillStyle = zone.color || '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(24, ch * 0.5 - 8, 7, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '700 26px system-ui, -apple-system, sans-serif';
+      ctx.fillText(title, 40, ch * 0.5 - 10, cw - 56);
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '500 18px system-ui, -apple-system, sans-serif';
+      ctx.fillText(dims, 40, ch * 0.5 + 18, cw - 56);
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = this.renderer
+      ? this.renderer.capabilities.getMaxAnisotropy()
+      : 1;
+    texture.needsUpdate = true;
+    this.floorGuidesTextures.push(texture);
+    return { texture, aspect: canvas.width / Math.max(1, canvas.height) };
+  }
+
+  private buildFloorGuideZoneFill(zone: FloorGuideZone, useTerrain: boolean): THREE.BufferGeometry {
+    const rad = (zone.rotationDeg * Math.PI) / 180;
+    const cosR = Math.cos(rad);
+    const sinR = Math.sin(rad);
+    const toWorld = (lx: number, ly: number): [number, number, number] => {
+      const ux = zone.x + lx * cosR - ly * sinR;
+      const uy = zone.y + lx * sinR + ly * cosR;
+      return [ux, this.sampleFloorGuideWorldY(ux, uy), -uy];
+    };
+
+    const positions: number[] = [];
+    const indices: number[] = [];
+
+    if (zone.shape === 'circle') {
+      const radius = Math.max(0.1, zone.width * 0.5);
+      const rings = useTerrain ? 6 : 1;
+      const segs = 36;
+      const [cx, cy, cz] = toWorld(0, 0);
+      positions.push(cx, cy, cz);
+      for (let r = 1; r <= rings; r++) {
+        const rr = (r / rings) * radius;
+        for (let s = 0; s < segs; s++) {
+          const a = (s / segs) * Math.PI * 2;
+          const [wx, wy, wz] = toWorld(Math.cos(a) * rr, Math.sin(a) * rr);
+          positions.push(wx, wy, wz);
+        }
+      }
+      // Inner fan
+      for (let s = 0; s < segs; s++) {
+        const next = (s + 1) % segs;
+        indices.push(0, 1 + next, 1 + s);
+      }
+      // Outer rings
+      for (let r = 2; r <= rings; r++) {
+        const prevOff = 1 + (r - 2) * segs;
+        const currOff = 1 + (r - 1) * segs;
+        for (let s = 0; s < segs; s++) {
+          const next = (s + 1) % segs;
+          indices.push(prevOff + s, currOff + next, currOff + s);
+          indices.push(prevOff + s, prevOff + next, currOff + next);
+        }
+      }
+    } else {
+      const hw = Math.max(0.1, zone.width * 0.5);
+      const hd = Math.max(0.1, zone.depth * 0.5);
+      const nx = useTerrain ? clamp(Math.ceil(zone.width / 0.8), 4, 18) : 1;
+      const ny = useTerrain ? clamp(Math.ceil(zone.depth / 0.8), 4, 18) : 1;
+      for (let j = 0; j <= ny; j++) {
+        const ly = -hd + (j / ny) * (hd * 2);
+        for (let i = 0; i <= nx; i++) {
+          const lx = -hw + (i / nx) * (hw * 2);
+          const [wx, wy, wz] = toWorld(lx, ly);
+          positions.push(wx, wy, wz);
+        }
+      }
+      const stride = nx + 1;
+      for (let j = 0; j < ny; j++) {
+        for (let i = 0; i < nx; i++) {
+          const a = j * stride + i;
+          const b = a + 1;
+          const c = a + stride;
+          const d = c + 1;
+          indices.push(a, b, d, a, d, c);
+        }
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  private buildFloorGuideBorderGeo(
+    zone: FloorGuideZone,
+    useTerrain: boolean,
+    extraMargin = 0
+  ): { geo: THREE.BufferGeometry; isDashed: boolean } {
+    const rad = (zone.rotationDeg * Math.PI) / 180;
+    const cosR = Math.cos(rad);
+    const sinR = Math.sin(rad);
+    const lift = extraMargin > 0 ? 0.032 : 0.025;
+    const samplePt = (lx: number, ly: number): THREE.Vector3 => {
+      const ux = zone.x + lx * cosR - ly * sinR;
+      const uy = zone.y + lx * sinR + ly * cosR;
+      return new THREE.Vector3(ux, this.sampleFloorGuideWorldY(ux, uy) + lift, -uy);
+    };
+
+    const pts: THREE.Vector3[] = [];
+    if (zone.shape === 'circle') {
+      const radius = Math.max(0.1, zone.width * 0.5 + extraMargin);
+      const segs = 48;
+      for (let s = 0; s <= segs; s++) {
+        const a = (s / segs) * Math.PI * 2;
+        pts.push(samplePt(Math.cos(a) * radius, Math.sin(a) * radius));
+      }
+    } else {
+      const hw = Math.max(0.1, zone.width * 0.5 + extraMargin);
+      const hd = Math.max(0.1, zone.depth * 0.5 + extraMargin);
+      const corners: [number, number][] = [
+        [-hw, -hd],
+        [hw, -hd],
+        [hw, hd],
+        [-hw, hd],
+        [-hw, -hd],
+      ];
+      for (let c = 0; c < 4; c++) {
+        const [x0, y0] = corners[c];
+        const [x1, y1] = corners[c + 1];
+        const len = Math.hypot(x1 - x0, y1 - y0);
+        const segs = useTerrain ? clamp(Math.ceil(len / 0.65), 4, 24) : 1;
+        for (let s = 0; s < segs; s++) {
+          const t = s / segs;
+          pts.push(samplePt(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+        }
+      }
+      pts.push(samplePt(corners[4][0], corners[4][1]));
+    }
+
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    return { geo, isDashed: zone.borderStyle === 'dashed' && extraMargin === 0 };
+  }
+
+  public rebuildFloorGuides(): void {
+    this.disposeFloorGuidesGroup();
+    if (!this.scene || !this.floorGuides.enabled || !this.floorGuides.zones.length) {
+      this.needsRender = true;
+      return;
+    }
+
+    const group = new THREE.Group();
+    group.name = 'floor_guides_group';
+    const useTerrain = this.terrain.enabled && this.workspaceMode === '3d';
+    const noRay = () => {};
+
+    for (const zone of this.floorGuides.zones) {
+      if (!zone.visible) continue;
+      const col = new THREE.Color(zone.color || '#38bdf8');
+      const isSelected = zone.id === this.selectedFloorGuideId && !this.playModeState.active;
+
+      // 1. Translucent fill hugging the floor/terrain
+      if (zone.fillOpacity > 0.01) {
+        const fillGeo = this.buildFloorGuideZoneFill(zone, useTerrain);
+        const fillMat = new THREE.MeshBasicMaterial({
+          color: col,
+          transparent: true,
+          opacity: isSelected ? Math.min(0.45, zone.fillOpacity + 0.08) : zone.fillOpacity,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        });
+        const fillMesh = new THREE.Mesh(fillGeo, fillMat);
+        fillMesh.renderOrder = 8;
+        fillMesh.raycast = noRay;
+        group.add(fillMesh);
+      }
+
+      // 2. Crisp solid or dashed perimeter outline
+      const { geo: borderGeo, isDashed } = this.buildFloorGuideBorderGeo(zone, useTerrain, 0);
+      const borderMat = isDashed
+        ? new THREE.LineDashedMaterial({
+            color: col,
+            dashSize: 0.35,
+            gapSize: 0.22,
+            transparent: true,
+            opacity: isSelected ? 1 : 0.92,
+            depthWrite: false,
+          })
+        : new THREE.LineBasicMaterial({
+            color: col,
+            transparent: true,
+            opacity: isSelected ? 1 : 0.92,
+            depthWrite: false,
+          });
+      const borderLine = new THREE.Line(borderGeo, borderMat);
+      if (isDashed) borderLine.computeLineDistances();
+      borderLine.renderOrder = 9;
+      borderLine.raycast = noRay;
+      group.add(borderLine);
+
+      // Selected zone subtle outer halo border
+      if (isSelected) {
+        const haloMargin = Math.max(0.08, Math.min(zone.width, zone.depth) * 0.03);
+        const { geo: haloGeo } = this.buildFloorGuideBorderGeo(zone, useTerrain, haloMargin);
+        const haloMat = new THREE.LineBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        });
+        const haloLine = new THREE.Line(haloGeo, haloMat);
+        haloLine.renderOrder = 10;
+        haloLine.raycast = noRay;
+        group.add(haloLine);
+      }
+
+      // 3. Center crosshair marker (+)
+      if (zone.showCenter) {
+        const arm = clamp(Math.min(zone.width, zone.depth) * 0.14, 0.2, 0.75);
+        const rad = (zone.rotationDeg * Math.PI) / 180;
+        const cosR = Math.cos(rad);
+        const sinR = Math.sin(rad);
+        const cpt = (lx: number, ly: number): THREE.Vector3 => {
+          const ux = zone.x + lx * cosR - ly * sinR;
+          const uy = zone.y + lx * sinR + ly * cosR;
+          return new THREE.Vector3(ux, this.sampleFloorGuideWorldY(ux, uy) + 0.015, -uy);
+        };
+        const crossGeo = new THREE.BufferGeometry().setFromPoints([
+          cpt(-arm, 0),
+          cpt(arm, 0),
+          cpt(0, -arm),
+          cpt(0, arm),
+        ]);
+        const crossMat = new THREE.LineBasicMaterial({
+          color: isSelected ? 0xffffff : col,
+          transparent: true,
+          opacity: 0.95,
+          depthWrite: false,
+        });
+        const cross = new THREE.LineSegments(crossGeo, crossMat);
+        cross.renderOrder = 11;
+        cross.raycast = noRay;
+        group.add(cross);
+      }
+
+      // 4. Crisp CanvasTexture label sprite floating above zone center
+      if (zone.showLabel) {
+        const { texture, aspect } = this.buildFloorGuideLabelTexture(zone);
+        const spriteMat = new THREE.SpriteMaterial({
+          map: texture,
+          transparent: true,
+          depthWrite: false,
+          depthTest: false,
+        });
+        const sprite = new THREE.Sprite(spriteMat);
+        const baseH = clamp(Math.min(this.dim.x, this.dim.y) * 0.06, 0.34, 0.95);
+        sprite.scale.set(baseH * aspect, baseH, 1);
+        const labelWorldY =
+          this.sampleFloorGuideWorldY(zone.x, zone.y) +
+          (this.workspaceMode === '2d' ? 0.05 : 0.26);
+        sprite.position.set(zone.x, labelWorldY, -zone.y);
+        sprite.renderOrder = 15;
+        sprite.raycast = noRay;
+        group.add(sprite);
+      }
+    }
+
+    this.floorGuidesGroup = group;
+    this.scene.add(group);
+    this.refreshFloorGuidesVisibility();
+  }
+
+  public setFloorGuidesEnabled(enabled: boolean): void {
+    const next = !!enabled;
+    if (this.floorGuides.enabled === next) return;
+    this.floorGuides.enabled = next;
+    // When turning on with no zones yet, automatically create 4 helpful quadrants
+    if (next && this.floorGuides.zones.length === 0) {
+      this.floorGuides.zones = generateFloorGuidePresetZones('quadrants', this.dim.x, this.dim.y);
+      this.floorGuides.activePresetId = 'quadrants';
+      this.selectedFloorGuideId = this.floorGuides.zones[0]?.id ?? null;
+    }
+    this.dirty = true;
+    this.rebuildFloorGuides();
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public setFloorGuidesOptions(patch: { snapToZones?: boolean; showInPlay?: boolean }): void {
+    if (typeof patch.snapToZones === 'boolean') {
+      this.floorGuides.snapToZones = patch.snapToZones;
+    }
+    if (typeof patch.showInPlay === 'boolean') {
+      this.floorGuides.showInPlay = patch.showInPlay;
+    }
+    this.dirty = true;
+    this.refreshFloorGuidesVisibility();
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public applyFloorGuidePreset(preset: FloorGuidePresetId): void {
+    this.floorGuides.enabled = true;
+    this.floorGuides.activePresetId = preset;
+    this.floorGuides.zones = generateFloorGuidePresetZones(preset, this.dim.x, this.dim.y);
+    this.selectedFloorGuideId = this.floorGuides.zones[0]?.id ?? null;
+    this.dirty = true;
+    this.rebuildFloorGuides();
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public addFloorGuideZone(shape: FloorGuideShape = 'rect'): void {
+    const idx = this.floorGuides.zones.length;
+    const minSpan = Math.max(1, Math.min(this.dim.x, this.dim.y));
+    const size = Math.max(0.8, Math.round(minSpan * 0.28 * 2) / 2);
+    const offset = ((idx % 5) - 2) * Math.min(0.6, minSpan * 0.06);
+    const z = cloneFloorGuideZone(
+      {
+        id: createFloorGuideId(),
+        label: shape === 'circle' ? `Plaza ${idx + 1}` : `Zona ${idx + 1}`,
+        shape,
+        x: clamp(this.dim.x * 0.5 + offset, 0, this.dim.x),
+        y: clamp(this.dim.y * 0.5 + offset, 0, this.dim.y),
+        width: size,
+        depth: size,
+        color: FLOOR_GUIDE_COLORS[idx % FLOOR_GUIDE_COLORS.length],
+      },
+      idx
+    );
+    this.floorGuides.enabled = true;
+    this.floorGuides.activePresetId = null;
+    this.floorGuides.zones.push(z);
+    this.selectedFloorGuideId = z.id;
+    this.dirty = true;
+    this.rebuildFloorGuides();
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public selectFloorGuideZone(id: string | null): void {
+    this.selectedFloorGuideId = id;
+    this.rebuildFloorGuides();
+    this.emitState();
+  }
+
+  public updateFloorGuideZone(
+    id: string,
+    patch: Partial<FloorGuideZone>,
+    commit = false
+  ): void {
+    const idx = this.floorGuides.zones.findIndex((z) => z.id === id);
+    if (idx < 0) return;
+    const merged = cloneFloorGuideZone(
+      { ...this.floorGuides.zones[idx], ...patch, id },
+      idx
+    );
+    this.floorGuides.zones[idx] = merged;
+    this.floorGuides.activePresetId = null;
+    this.dirty = true;
+    this.rebuildFloorGuides();
+    if (commit) {
+      this.scheduleCommit();
+      this.planAutoSave();
+    }
+    this.emitState();
+  }
+
+  public duplicateFloorGuideZone(id: string): void {
+    const src = this.floorGuides.zones.find((z) => z.id === id);
+    if (!src) return;
+    const dup = cloneFloorGuideZone(
+      {
+        ...src,
+        id: createFloorGuideId(),
+        label: `${src.label} (copia)`.slice(0, 40),
+        x: clamp(src.x + Math.min(1, this.dim.x * 0.08), 0, this.dim.x),
+        y: clamp(src.y + Math.min(1, this.dim.y * 0.08), 0, this.dim.y),
+      },
+      this.floorGuides.zones.length
+    );
+    this.floorGuides.zones.push(dup);
+    this.selectedFloorGuideId = dup.id;
+    this.dirty = true;
+    this.rebuildFloorGuides();
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public removeFloorGuideZone(id: string): void {
+    const next = this.floorGuides.zones.filter((z) => z.id !== id);
+    if (next.length === this.floorGuides.zones.length) return;
+    this.floorGuides.zones = next;
+    if (this.selectedFloorGuideId === id) {
+      this.selectedFloorGuideId = next[0]?.id ?? null;
+    }
+    this.dirty = true;
+    this.rebuildFloorGuides();
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public clearFloorGuideZones(): void {
+    this.floorGuides.zones = [];
+    this.floorGuides.activePresetId = null;
+    this.selectedFloorGuideId = null;
+    this.dirty = true;
+    this.rebuildFloorGuides();
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+  }
+
+  public centerSelectedObjectInFloorGuide(id: string): void {
+    const zone = this.floorGuides.zones.find((z) => z.id === id);
+    if (!zone) return;
+    const groundZ =
+      this.terrain.enabled && this.workspaceMode === '3d'
+        ? sampleTerrainHeight(zone.x, zone.y, this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid)
+        : 0;
+
+    if (this.sel && !this.bl(this.sel)) {
+      this.sel.p.x = +zone.x.toFixed(4);
+      this.sel.p.y = +zone.y.toFixed(4);
+      this.ap(this.sel);
+      const bb = new THREE.Box3().setFromObject(this.sel.h);
+      this.sel.p.z = +(this.sel.p.z + (groundZ - bb.min.y)).toFixed(4);
+      this.ap(this.sel);
+      this.dirty = true;
+      this.commit();
+      this.planAutoSave();
+      this.emitState();
+      this.callbacks.onToast('success', `"${this.sel.nombre}" centrado en "${zone.label}".`);
+      return;
+    }
+
+    if (this.selG && !this.selG.lk) {
+      const members = this.objs.filter((o) => o.g === this.selG);
+      if (!members.length) return;
+      const box = new THREE.Box3();
+      members.forEach((o) => box.expandByObject(o.h));
+      const c = box.getCenter(new THREE.Vector3());
+      const dx = zone.x - c.x;
+      const dy = zone.y - -c.z;
+      const dz = groundZ - box.min.y;
+      members.forEach((o) => {
+        o.p.x = +(o.p.x + dx).toFixed(4);
+        o.p.y = +(o.p.y + dy).toFixed(4);
+        o.p.z = +(o.p.z + dz).toFixed(4);
+        this.ap(o);
+      });
+      this.dirty = true;
+      this.commit();
+      this.planAutoSave();
+      this.emitState();
+      this.callbacks.onToast('success', `Grupo "${this.selG.nombre}" centrado en "${zone.label}".`);
+      return;
+    }
+
+    // No selection: move the placement cursor to the zone center for next added object
+    this.placementPos.x = zone.x;
+    this.placementPos.y = zone.y;
+    if (this.placementMarker) {
+      this.placementMarker.position.set(
+        zone.x,
+        groundZ + (this.workspaceMode === '2d' ? 0.0015 : 0.02),
+        -zone.y
+      );
+      this.placementMarker.visible = !this.measureMode && !this.playModeState.active;
+    }
+    this.needsRender = true;
+    this.callbacks.onToast('info', `Cursor ubicado en el centro de "${zone.label}".`);
+  }
+
   // ==================== Snapshot Generation ====================
 
   private buildObjectView(o: SceneObject): SceneObjectView {
@@ -12739,6 +29718,7 @@ export class SceneEngine {
       bb.max.z > e;
 
     return {
+      id: o.id,
       uid: this.uidOf(o),
       tipo: o.tipo,
       nombre: o.nombre,
@@ -12753,6 +29733,8 @@ export class SceneEngine {
       opacity: clamp(o.opacity ?? 1, 0.05, 1),
       shininess: clamp(o.shininess ?? 40, 0, 100),
       specularColor: o.specularColor || '#ffffff',
+      surfaceEffect: o.surfaceEffect || 'none',
+      pbr: clonePbrConfig(o.pbr),
       showDims: !!o.showDims,
       castShadow: !!o.castShadow,
       showSunRay: !!o.showSunRay,
@@ -12760,7 +29742,29 @@ export class SceneEngine {
         ? { solarTriangle: this.computeObjectSolarTriangle(o)?.metrics ?? null }
         : {}),
       lk: o.lk,
+      hidden: !!o.hidden,
+      groupHidden: !!o.g?.hidden,
       col: o.col,
+      dyn: !!o.dyn,
+      climbable: !!o.climbable,
+      hazard: !!o.hazard,
+      mass:
+        typeof o.mass === 'number' && Number.isFinite(o.mass)
+          ? clamp(o.mass, 0.2, 50)
+          : 1,
+      bounce:
+        typeof o.bounce === 'number' && Number.isFinite(o.bounce)
+          ? clamp(o.bounce, 0, 0.9)
+          : o.tipo === 'Esfera'
+          ? 0.45
+          : 0.15,
+      isTriggerZone: !!o.isTriggerZone,
+      triggers: cloneObjectTriggers(o.triggers),
+      motion: cloneObjectMotionConfig(o.motion),
+      collectible: cloneCollectibleConfig(o.collectible),
+      vehicle: cloneVehicleConfig(o.vehicle),
+      npc: cloneNpcConfig(o.npc),
+      resourceNode: cloneResourceNodeConfig(o.resourceNode),
       pts: o.pts ? o.pts.map((a) => [...a] as [number, number]) : null,
       f0: o.f0,
       sg: o.sg,
@@ -12804,6 +29808,12 @@ export class SceneEngine {
   private summarizeObjectSet(ms: SceneObject[]) {
     const bb = this.getObjectsBox(ms, new THREE.Box3());
     const nc = ms.filter((o) => o.col).length;
+    const dynCandidates = ms.filter(
+      (o) => o.tipo !== 'Punto' && o.tipo !== 'Segmento'
+    );
+    const ndyn = dynCandidates.filter((o) => o.dyn).length;
+    const nclimb = dynCandidates.filter((o) => o.climbable).length;
+    const nhaz = dynCandidates.filter((o) => o.hazard).length;
     const shadowCandidates = ms.filter((o) => o.tipo !== 'Punto');
     const nsh = shadowCandidates.filter((o) => o.castShadow).length;
     const nray = shadowCandidates.filter((o) => o.showSunRay).length;
@@ -12839,6 +29849,21 @@ export class SceneEngine {
         : nc === 0
         ? 'none'
         : 'mixed') as 'all' | 'none' | 'mixed',
+      dynamicState: (dynCandidates.length > 0 && ndyn === dynCandidates.length
+        ? 'all'
+        : ndyn === 0
+        ? 'none'
+        : 'mixed') as 'all' | 'none' | 'mixed',
+      climbableState: (dynCandidates.length > 0 && nclimb === dynCandidates.length
+        ? 'all'
+        : nclimb === 0
+        ? 'none'
+        : 'mixed') as 'all' | 'none' | 'mixed',
+      hazardState: (dynCandidates.length > 0 && nhaz === dynCandidates.length
+        ? 'all'
+        : nhaz === 0
+        ? 'none'
+        : 'mixed') as 'all' | 'none' | 'mixed',
       shadowState: (shadowCandidates.length > 0 && nsh === shadowCandidates.length
         ? 'all'
         : nsh === 0
@@ -12861,6 +29886,7 @@ export class SceneEngine {
       id: g.id,
       nombre: g.nombre,
       lk: g.lk,
+      hidden: !!g.hidden,
       gi: g.gi ?? 0,
       inc: g.inc ?? 0,
       memberCount: ms.length,
@@ -12871,10 +29897,18 @@ export class SceneEngine {
       wireframeState: summary.wireframeState,
       anyMemberLocked: ms.some((o) => o.lk),
       collisionState: summary.collisionState,
+      dynamicState: summary.dynamicState,
+      climbableState: summary.climbableState,
+      hazardState: summary.hazardState,
       shadowState: summary.shadowState,
       sunRayState: summary.sunRayState,
       has2DOnly: summary.has2DOnly,
       hasFaces: summary.hasFaces,
+      isTriggerZone: !!g.isTriggerZone,
+      triggers: cloneObjectTriggers(g.triggers),
+      motion: cloneObjectMotionConfig(g.motion),
+      collectible: cloneCollectibleConfig(g.collectible),
+      vehicle: cloneVehicleConfig(g.vehicle),
     };
   }
 
@@ -12893,6 +29927,9 @@ export class SceneEngine {
       commonColor: summary.commonColor,
       wireframeState: summary.wireframeState,
       collisionState: summary.collisionState,
+      dynamicState: summary.dynamicState,
+      climbableState: summary.climbableState,
+      hazardState: summary.hazardState,
       shadowState: summary.shadowState,
       sunRayState: summary.sunRayState,
       lockState: nlk === ms.length ? 'all' : nlk === 0 ? 'none' : 'mixed',
@@ -12906,11 +29943,18 @@ export class SceneEngine {
   public hasUnsavedData(): boolean {
     if (!this.dirty) return false;
     if (this.workspaceMode === '2d' && this.sheets.length > 1) return true;
+    if (this.workspaceMode === '3d' && this.levels.length > 1) return true;
     return (
       this.objs.length > 0 ||
       this.measurements.length > 0 ||
       this.stickyNotes.length > 0 ||
-      this.keyframes.length > 0
+      this.keyframes.length > 0 ||
+      !!this.playSpawn ||
+      this.playCheckpoints.length > 0 ||
+      !!this.playGoal ||
+      this.playAvatarConfig.preset !== DEFAULT_PLAY_AVATAR_CONFIG.preset ||
+      !!this.playAvatarConfig.customMeshId ||
+      JSON.stringify(this.playHud) !== JSON.stringify(DEFAULT_PLAY_HUD_CONFIG)
     );
   }
 
@@ -12947,17 +29991,52 @@ export class SceneEngine {
           )
         : [];
 
+    const sourceLevels =
+      this.playModeState.active && this.playBackup?.levels.length
+        ? this.playBackup.levels
+        : this.levels;
+    const levelSummaries: LevelSummaryView[] =
+      this.workspaceMode === '3d'
+        ? sourceLevels.map((lv, idx) =>
+            idx === this.activeLevelIndex
+              ? {
+                  id: lv.id,
+                  name: lv.name,
+                  objectCount: this.objs.length,
+                  hasSpawn: !!this.playSpawn,
+                  hasGoal: !!this.playGoal,
+                  checkpointCount: this.playCheckpoints.length,
+                }
+              : {
+                  id: lv.id,
+                  name: lv.name,
+                  objectCount: lv.scene.objs.length,
+                  hasSpawn: !!lv.scene.playSpawn,
+                  hasGoal: !!lv.scene.playGoal,
+                  checkpointCount: lv.scene.playCheckpoints?.length || 0,
+                }
+          )
+        : [];
+
+    const activeLevelName =
+      this.workspaceMode === '3d'
+        ? sourceLevels[this.activeLevelIndex]?.name || 'Nivel 1'
+        : '';
+
     return {
       workspaceMode: this.workspaceMode,
       sheetOrientation: this.sheetOrientation,
       activeSheetIndex: this.activeSheetIndex,
       sheets: sheetSummaries,
+      activeLevelIndex: this.activeLevelIndex,
+      levels: levelSummaries,
       dim: { ...this.dim },
       colDef: this.colDef,
       shadowDef: this.shadowDef,
       sunElevationDeg: this.sunElevationDeg,
       sunAzimuthDeg: this.sunAzimuthDeg,
       showSunGuide: this.showSunGuide,
+      environment: { ...this.environment },
       paso: this.paso,
       markerScale2D: this.markerScale2D,
       transformGizmoEnabled: this.transformGizmoEnabled,
@@ -12995,9 +30074,29 @@ export class SceneEngine {
       selectedNote: selNoteObj ? this.buildNoteItemView(selNoteObj) : null,
       notes: this.stickyNotes.map((n) => this.buildNoteItemView(n)),
       collisionCount: this.objs.filter((o) => o.col).length,
+      dynamicCount: this.objs.filter(
+        (o) => !!o.dyn && o.tipo !== 'Punto' && o.tipo !== 'Segmento'
+      ).length,
+      climbableCount: this.objs.filter(
+        (o) => !!o.climbable && o.tipo !== 'Punto' && o.tipo !== 'Segmento'
+      ).length,
+      hazardCount: this.objs.filter(
+        (o) => !!o.hazard && o.tipo !== 'Punto' && o.tipo !== 'Segmento'
+      ).length,
       shadowCount: this.objs.filter((o) => o.castShadow && o.tipo !== 'Punto').length,
       sunRayCount: this.objs.filter((o) => o.showSunRay && o.tipo !== 'Punto').length,
+      hiddenCount: this.objs.filter((o) => this.isObjEditorHidden(o)).length,
       totalObjects: this.objs.length,
+      performanceMode: this.performanceMode,
+      sectionCutEnabled: this.sectionCutEnabled,
+      sectionCutZ: this.sectionCutZ,
+      terrain: cloneTerrainConfig(this.terrain),
+      terrainBrushMode: this.terrainBrushMode,
+      terrainBrushRadius: this.terrainBrushRadius,
+      terrainBrushStrength: this.terrainBrushStrength,
+      floorGuides: cloneFloorGuidesConfig(this.floorGuides),
+      selectedFloorGuideId: this.selectedFloorGuideId,
+      showTriggerLinks: this.showTriggerLinks,
       selectedUid,
       selectedGroupId: this.selG ? this.selG.id : null,
       markedUids: this.getMarkedObjects().map((o) => this.uidOf(o)),
@@ -13015,15 +30114,2301 @@ export class SceneEngine {
         label: k.label,
         position: { ...k.position },
         target: { ...k.target },
+        ...(typeof k.subtitle === 'string' && k.subtitle.length > 0
+          ? { subtitle: k.subtitle }
+          : {}),
+        ...(typeof k.durationSec === 'number' && k.durationSec > 0
+          ? { durationSec: k.durationSec }
+          : {}),
       })),
       keyframePlayback: { ...this.kfPlayback },
       meshEdit: this.buildMeshEditStateView(),
+      playSpawn: this.playSpawn ? { ...this.playSpawn } : null,
+      placingPlaySpawn: this.placingPlaySpawn,
+      playCheckpoints: this.playCheckpoints.map((cp) => ({ ...cp })),
+      placingPlayCheckpoint: this.placingPlayCheckpoint,
+      playGoal: this.playGoal ? { ...this.playGoal } : null,
+      placingPlayGoal: this.placingPlayGoal,
+      playMaxLives: this.playMaxLives,
+      playAvatar: { ...this.playAvatarConfig },
+      playHud: clonePlayHudConfig(this.playHud),
+      logicGraphs: cloneLogicGraphs(this.logicGraphs),
+      soundSettings: { ...this.soundSettings },
+      playMode: {
+        ...this.playModeState,
+        hasScoreTriggers: this.levelHasScoreTriggers(),
+        hudConfig: clonePlayHudConfig(this.playHud),
+        variables: this.buildPlayVariableViews(),
+        currentLevelIndex: this.activeLevelIndex,
+        totalLevels:
+          this.workspaceMode === '3d' ? Math.max(1, sourceLevels.length) : 0,
+        currentLevelName: activeLevelName,
+        hasGoalInLevel: !!this.playGoal,
+      },
+      motionPreviewUid: this.motionPreviewUid,
+      motionPreviewGroupId: this.motionPreviewGroupId,
+      npcPreviewUid: this.npcPreviewUid,
+      placingNpcWaypointUid: this.placingNpcWaypointUid,
       webglError: this.webglError,
     };
   }
 
+  // ==================== RTS Gatherable Resources & Real-Time Building ====================
+
+  private disposeResourceRigForObject(o: SceneObject): void {
+    const existing = this.resourceNodeRigs.get(o);
+    if (existing) {
+      if (existing.parent) existing.parent.remove(existing);
+      disposeObject3DDeep(existing);
+      this.resourceNodeRigs.delete(o);
+    }
+    this.resourceNodeRigKeys.delete(o);
+  }
+
+  private syncObjectResourceRig(o: SceneObject): void {
+    if (!o.resourceNode?.enabled) {
+      this.disposeResourceRigForObject(o);
+      return;
+    }
+    const rt = o.resourceNode.resourceType;
+    const key = rt;
+    const existing = this.resourceNodeRigs.get(o);
+    if (existing && this.resourceNodeRigKeys.get(o) === key && o.inner === existing) {
+      return;
+    }
+    this.disposeResourceRigForObject(o);
+    if (o.inner && o.inner.parent === o.h) {
+      this.clearPolyEdgeOverlay(o.inner);
+      disposeObject3DDeep(o.inner);
+      o.h.remove(o.inner);
+    }
+    const rig = buildResourceNodeRig(rt);
+    o.inner = rig;
+    o.h.add(rig);
+    this.resourceNodeRigs.set(o, rig);
+    this.resourceNodeRigKeys.set(o, key);
+    this.syncObjectShadowFlags(o);
+    const planes = this.getActiveSectionCutPlanes();
+    if (planes.length > 0) this.applySectionCutToObject(o, planes);
+  }
+
+  public startPlaceResourceNode(resourceType: RtsResourceType): void {
+    if (this.workspaceMode === '2d') return;
+    const meta = RTS_RESOURCE_META[resourceType];
+    if (this.measureMode) this.terminarMedicion();
+    if (this.segmentMode) this.cancelSegmentMode();
+    if (this.noteMode) this.noteMode = false;
+    if (this.marqueeMode) this.setMarqueeMode(false);
+    if (this.placingPlaySpawn) this.placingPlaySpawn = false;
+    if (this.placingPlayCheckpoint) this.placingPlayCheckpoint = false;
+    if (this.placingPlayGoal) this.placingPlayGoal = false;
+    if (this.placingNpcWaypointUid !== null) this.placingNpcWaypointUid = null;
+    if (this.relocatingMeasureVertex) this.relocatingMeasureVertex = null;
+    this.pendingPlacement = {
+      kind: 'rts_node',
+      tipo: `${meta.nodeLabel} (${meta.label})`,
+      rtsResourceType: resourceType,
+    };
+    this.emitState();
+    this.callbacks.onToast(
+      'info',
+      `Hacé clic en el piso o terreno para ubicar "${meta.nodeLabel} (${meta.label})".`
+    );
+  }
+
+  public addResourceNodePrefab(
+    resourceType: RtsResourceType = 'wood',
+    atPos?: Vec3,
+    opts?: { silent?: boolean; skipCommit?: boolean; skipSelect?: boolean }
+  ): SceneObject | null {
+    if (this.workspaceMode === '2d') return null;
+    const meta = RTS_RESOURCE_META[resourceType];
+    const ux = atPos ? clamp(atPos.x, 0.2, Math.max(0.2, this.dim.x - 0.2)) : this.dim.x * 0.5;
+    const uy = atPos ? clamp(atPos.y, 0.2, Math.max(0.2, this.dim.y - 0.2)) : this.dim.y * 0.5;
+    const groundZ = this.terrain.enabled
+      ? sampleTerrainHeight(ux, uy, this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid)
+      : 0;
+    const basePos: Vec3 = {
+      x: Math.round(ux * 100) / 100,
+      y: Math.round(uy * 100) / 100,
+      z: Math.round((atPos && !this.terrain.enabled ? Math.max(0, atPos.z) : groundZ) * 100) / 100,
+    };
+    const count =
+      this.objs.filter((x) => x.resourceNode?.enabled && x.resourceNode.resourceType === resourceType)
+        .length + 1;
+    const rig = buildResourceNodeRig(resourceType);
+    const nodeCfg = makeDefaultResourceNodeConfig(resourceType);
+    const dims = { ...meta.dims };
+    const o = this.mk('Cubo', rig, dims, {
+      nombre: `${meta.nodeLabel} ${count}`,
+      p: basePos,
+      d: { ...dims },
+      gi: Math.round(Math.random() * 360),
+      inc: 0,
+      roll: 0,
+      co: meta.colorHex,
+      col: true,
+      castShadow: this.shadowDef,
+      dyn: false,
+      climbable: false,
+      hazard: false,
+      resourceNode: nodeCfg,
+    });
+    this.resourceNodeRigs.set(o, rig);
+    this.resourceNodeRigKeys.set(o, resourceType);
+    this.syncObjectShadowFlags(o);
+    this.ap(o);
+    if (!opts?.skipSelect) {
+      this.elegir(o);
+    }
+    this.refreshLightingAndSunRays();
+    this.dirty = true;
+    if (!opts?.skipCommit) {
+      this.commit();
+      this.emitState();
+    }
+    if (!opts?.silent) {
+      this.callbacks.onToast(
+        'success',
+        `Se agregó "${o.nombre}" (+${nodeCfg.yieldPerHit} ${meta.label} por golpe, stock ${nodeCfg.maxAmount}).`
+      );
+    }
+    return o;
+  }
+
+  public addRtsStarterKit(): void {
+    if (this.workspaceMode === '2d') return;
+    if (this.dim.x < 16 || this.dim.y < 14 || this.dim.z < 6) {
+      this.dim = {
+        x: Math.max(this.dim.x, 22),
+        y: Math.max(this.dim.y, 18),
+        z: Math.max(this.dim.z, 8),
+      };
+      this.rebuildSpace();
+      this.vista('p');
+    }
+    const cx = this.dim.x * 0.5;
+    const cy = this.dim.y * 0.5;
+    const spots: { type: RtsResourceType; dx: number; dy: number }[] = [
+      { type: 'wood', dx: -4.2, dy: 2.2 },
+      { type: 'wood', dx: -5.2, dy: 0.4 },
+      { type: 'wood', dx: -3.2, dy: 3.8 },
+      { type: 'wood', dx: 4.5, dy: 3.0 },
+      { type: 'stone', dx: 4.2, dy: 0.2 },
+      { type: 'stone', dx: 5.8, dy: 1.6 },
+      { type: 'gold', dx: 3.8, dy: -3.4 },
+      { type: 'gold', dx: 1.8, dy: -4.2 },
+      { type: 'food', dx: -2.4, dy: -2.8 },
+      { type: 'food', dx: -3.8, dy: -1.4 },
+    ];
+    for (const s of spots) {
+      this.addResourceNodePrefab(
+        s.type,
+        { x: cx + s.dx, y: cy + s.dy, z: 0 },
+        { silent: true, skipCommit: true, skipSelect: true }
+      );
+    }
+    const spawnZ = this.terrain.enabled
+      ? sampleTerrainHeight(cx, cy, this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid)
+      : 0;
+    this.playSpawn = { x: Math.round(cx * 100) / 100, y: Math.round(cy * 100) / 100, z: spawnZ, yaw: 0 };
+    this.playModeState.perspective = 'first';
+    this.refreshPlaySpawnMarker();
+    // Add one starter Aldeano ready for orders right near the player
+    const hasVillager = this.objs.some((x) => !!x.npc?.enabled && x.nombre.toLowerCase().includes('aldeano'));
+    if (!hasVillager) {
+      this.addRtsUnitNpc('aldeano', { x: cx + 2.6, y: cy + 3.2, z: 0 }, { silent: true, skipCommit: true, skipSelect: true });
+    }
+    this.dirty = true;
+    this.commit();
+    this.emitState();
+    this.callbacks.onToast(
+      'success',
+      'Kit de aldea agregado: tocá Jugar, E en el Aldeano (u O) para dar órdenes y B para construir.'
+    );
+  }
+
+  public addRtsUnitNpc(
+    kind: RtsUnitKind,
+    atPos?: Vec3,
+    opts?: { silent?: boolean; skipCommit?: boolean; skipSelect?: boolean }
+  ): SceneObject | null {
+    if (this.workspaceMode === '2d') return null;
+    this.stopObjMotionPreview();
+    this.stopNpcPreview(false);
+    const def = getRtsUnitDef(kind);
+    const existingUnitsTotal = this.objs.filter((x) => !!x.npc?.enabled).length;
+    const baseAngle = kind === 'aldeano' ? 0.55 : kind === 'soldado' ? -0.65 : 1.15;
+    const angle = baseAngle + (existingUnitsTotal % 6) * 0.42;
+    const radius = 3.0 + Math.floor(existingUnitsTotal / 6) * 1.3;
+    const anchorX = this.playSpawn ? this.playSpawn.x : this.dim.x * 0.5;
+    const anchorY = this.playSpawn ? this.playSpawn.y : this.dim.y * 0.5;
+    const basePos: Vec3 = atPos
+      ? {
+          x: Math.round(atPos.x * 1e4) / 1e4,
+          y: Math.round(atPos.y * 1e4) / 1e4,
+          z: Math.max(0, Math.round(atPos.z * 1e4) / 1e4),
+        }
+      : {
+          x: Math.round(clamp(anchorX + Math.sin(angle) * radius, 0.8, Math.max(1.2, this.dim.x - 0.8)) * 100) / 100,
+          y: Math.round(clamp(anchorY + Math.cos(angle) * radius, 0.8, Math.max(1.2, this.dim.y - 0.8)) * 100) / 100,
+          z: 0,
+        };
+    if (this.terrain.enabled) {
+      basePos.z = sampleTerrainHeight(
+        clamp(basePos.x, 0, this.dim.x),
+        clamp(basePos.y, 0, this.dim.y),
+        this.dim.x,
+        this.dim.y,
+        this.terrain,
+        this.terrainSculptGrid
+      );
+    }
+    const existingCount = this.objs.filter(
+      (x) => !!x.npc?.enabled && x.nombre.startsWith(def.label)
+    ).length;
+    const npcCfg = makeDefaultNpcConfig(def.preset, basePos);
+    npcCfg.primaryColor = def.primaryColor;
+    npcCfg.secondaryColor = def.secondaryColor;
+    npcCfg.role = def.kind === 'aldeano' ? 'Aldeano' : def.kind === 'soldado' ? 'Soldado' : 'Arquero';
+    npcCfg.nodes = [
+      {
+        id: `n_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        text: `¡Listo para tus órdenes! Usá E o O para indicarme qué hacer: recolectar, construir, seguirte o defender.`,
+      },
+    ];
+    npcCfg.triggers = [];
+    const rig = this.buildNpcRigGroup(npcCfg);
+    const baseDims: Vec3 = { x: 0.58, y: 0.42, z: 1.55 };
+    const o = this.mk('Cubo', rig.root, baseDims, {
+      nombre: `${def.label} ${existingCount + 1}`,
+      p: { ...basePos },
+      d: { ...baseDims },
+      gi: 0,
+      inc: 0,
+      roll: 0,
+      co: def.primaryColor,
+      col: false,
+      castShadow: this.shadowDef,
+      dyn: false,
+      climbable: false,
+      hazard: false,
+      npc: npcCfg,
+    });
+    this.npcRigs.set(o, rig);
+    this.npcRigKeys.set(
+      o,
+      JSON.stringify([npcCfg.preset, npcCfg.primaryColor, npcCfg.secondaryColor])
+    );
+    this.syncObjectShadowFlags(o);
+    this.ap(o);
+    if (!opts?.skipSelect) this.elegir(o);
+    if (!opts?.skipCommit) {
+      this.dirty = true;
+      this.commit();
+      this.emitState();
+    }
+    if (!opts?.silent) {
+      this.callbacks.onToast(
+        'success',
+        `Se agregó "${o.nombre}". En Jugar apuntalo con E (u O para todos) para darle órdenes.`
+      );
+    }
+    return o;
+  }
+
+  public updateSelectedResourceNode(patch: Partial<ResourceNodeConfig>): void {
+    const o = this.sel;
+    if (!o) return;
+    const prev = o.resourceNode || makeDefaultResourceNodeConfig(patch.resourceType || 'wood');
+    const nextType = patch.resourceType ?? prev.resourceType;
+    const next = cloneResourceNodeConfig({
+      ...prev,
+      ...patch,
+      resourceType: nextType,
+    });
+    if (!next) return;
+    const typeChanged = !prev.enabled || prev.resourceType !== next.resourceType;
+    o.resourceNode = next;
+    if (next.enabled) {
+      if (typeChanged) {
+        const meta = RTS_RESOURCE_META[next.resourceType];
+        o.d = { ...meta.dims };
+        o.base = { ...meta.dims };
+        o.co = meta.colorHex;
+        o.col = true;
+      }
+      this.syncObjectResourceRig(o);
+      this.paint(o, false);
+      this.ap(o);
+    } else {
+      this.disposeResourceRigForObject(o);
+      this.geoDe(o);
+      this.paint(o, true);
+      this.ap(o);
+    }
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  public clearSelectedResourceNode(): void {
+    const o = this.sel;
+    if (!o || !o.resourceNode) return;
+    o.resourceNode = null;
+    this.disposeResourceRigForObject(o);
+    this.geoDe(o);
+    this.paint(o, true);
+    this.ap(o);
+    this.dirty = true;
+    this.scheduleCommit();
+    this.emitState();
+  }
+
+  private hasRtsFeaturesActive(): boolean {
+    if (this.playRtsBuildActive) return true;
+    if (this.playRtsPlacedBuildings.length > 0) return true;
+    if (this.playRtsUnits.length > 0) return true;
+    if (
+      this.playRtsResources.wood > 0 ||
+      this.playRtsResources.stone > 0 ||
+      this.playRtsResources.gold > 0 ||
+      this.playRtsResources.food > 0
+    ) {
+      return true;
+    }
+    return this.objs.some((o) => !!o.resourceNode?.enabled || !!o.npc?.enabled);
+  }
+
+  private inferRtsUnitKindFromNpc(o: SceneObject): RtsUnitKind {
+    const role = (o.npc?.role || '').toLowerCase();
+    const nm = o.nombre.toLowerCase();
+    if (role.includes('arquero') || nm.includes('arquero')) return 'arquero';
+    if (
+      role.includes('soldado') ||
+      role.includes('guardi') ||
+      role.includes('caball') ||
+      nm.includes('soldado') ||
+      nm.includes('guardi') ||
+      o.npc?.preset === 'knight'
+    ) {
+      return 'soldado';
+    }
+    return 'aldeano';
+  }
+
+  private initPlayRtsState(keepResources = false): void {
+    this.clearPlayRtsState(keepResources);
+    this.playRtsNodeStates.clear();
+    for (const o of this.objs) {
+      if (!o.resourceNode?.enabled) continue;
+      this.playRtsNodeStates.set(o.id, {
+        amount: o.resourceNode.maxAmount,
+        respawnLeft: 0,
+        wobbleTimer: 0,
+        baseScale: o.h.scale.clone(),
+        origVisible: o.h.visible,
+        origCol: o.col,
+      });
+    }
+    // Wrap only true RTS-style NPCs as commandable units so story/logic NPCs keep their dialogue & roles
+    for (const o of this.objs) {
+      if (!o.npc?.enabled) continue;
+      const hasHostile = o.npc.triggers?.some((t) => t.enabled && t.kind === 'vision_chase');
+      const hasStory =
+        o.npc.nodes.length > 0 ||
+        !!o.npc.triggers?.some(
+          (t) =>
+            t.enabled &&
+            (t.kind === 'info_trade' || (t.kind === 'shop' && (t.shopItems?.length ?? 0) > 0))
+        ) ||
+        this.isNpcUsedByLogic(o);
+      const roleAndName = `${o.npc.role || ''} ${o.nombre}`.toLowerCase();
+      const looksLikeRtsUnit =
+        /aldeano|soldado|arquero|villager|soldier|archer|trabajador|obrero|tropa|guerrero|rts/i.test(
+          roleAndName
+        );
+      if (hasHostile || hasStory || !looksLikeRtsUnit) continue;
+      const kind = this.inferRtsUnitKindFromNpc(o);
+      const def = getRtsUnitDef(kind);
+      const ringMesh = buildRtsOrderRingMesh('idle');
+      o.h.add(ringMesh);
+      const wp = new THREE.Vector3();
+      o.h.getWorldPosition(wp);
+      this.playRtsUnits.push({
+        id: `npc_${o.id}`,
+        name: o.nombre,
+        kind,
+        order: 'idle',
+        isSceneNpc: true,
+        sceneObj: o,
+        rig: this.npcRigs.get(o),
+        root: o.h,
+        ringMesh,
+        pos: wp.clone(),
+        yaw: o.h.rotation.y,
+        guardPos: wp.clone(),
+        targetNodeId: null,
+        actionTimer: 0,
+        swingTimer: 0,
+        walkSpeed: def.moveSpeed,
+      });
+    }
+    this.playRtsAimTarget = null;
+    this.playRtsAimUnit = null;
+    this.playRtsAimBuilding = null;
+    this.playRtsOrderMenu = { open: false, scope: 'single', targetUnitId: null };
+    this.playRtsTrainingBuildingIdx = null;
+    this.playRtsBuildActive = false;
+    this.playRtsBuildRotationDeg = 0;
+    this.playRtsSwingTimer = 0;
+    this.playRtsGatherCooldown = 0;
+    this.playRtsStateDirty = true;
+    if (!this.playRtsToolRig) {
+      this.playRtsToolRig = buildFirstPersonToolRig();
+      this.scene.add(this.playRtsToolRig.root);
+    }
+    this.playModeState.rts = this.buildPlayRtsStateView();
+  }
+
+  private clearPlayRtsState(keepResources = false): void {
+    for (const o of this.objs) {
+      const st = this.playRtsNodeStates.get(o.id);
+      if (st) {
+        o.h.scale.copy(st.baseScale);
+        o.h.visible = st.origVisible;
+        o.col = st.origCol;
+        if (this.resourceNodeRigs.has(o)) {
+          this.resourceNodeRigs.get(o)!.rotation.set(0, 0, 0);
+        }
+      }
+    }
+    this.playRtsNodeStates.clear();
+    for (const u of this.playRtsUnits) {
+      if (u.ringMesh.parent) u.ringMesh.parent.remove(u.ringMesh);
+      u.ringMesh.geometry?.dispose();
+      (u.ringMesh.material as THREE.Material)?.dispose();
+      if (!u.isSceneNpc) {
+        if (u.root.parent) u.root.parent.remove(u.root);
+        if (u.rig) disposePlayAvatarRig(u.rig);
+        if (u.gearGroup) disposeObject3DDeep(u.gearGroup);
+      }
+    }
+    this.playRtsUnits = [];
+    for (const pb of this.playRtsPlacedBuildings) {
+      if (pb.group.parent) pb.group.parent.remove(pb.group);
+      disposeObject3DDeep(pb.group);
+      if (pb.collider.parent) pb.collider.parent.remove(pb.collider);
+      pb.collider.geometry?.dispose();
+      (pb.collider.material as THREE.Material)?.dispose();
+    }
+    this.playRtsPlacedBuildings = [];
+    if (this.playRtsGhostMesh) {
+      if (this.playRtsGhostMesh.parent) this.playRtsGhostMesh.parent.remove(this.playRtsGhostMesh);
+      disposeObject3DDeep(this.playRtsGhostMesh);
+      this.playRtsGhostMesh = null;
+      this.playRtsGhostBuildingId = null;
+    }
+    if (this.playRtsToolRig) {
+      if (this.playRtsToolRig.root.parent) this.playRtsToolRig.root.parent.remove(this.playRtsToolRig.root);
+      disposeObject3DDeep(this.playRtsToolRig.root);
+      this.playRtsToolRig = null;
+    }
+    if (!keepResources) {
+      this.playRtsResources = createEmptyRtsPool();
+    }
+    this.playRtsAimTarget = null;
+    this.playRtsAimUnit = null;
+    this.playRtsAimBuilding = null;
+    this.playRtsOrderMenu = { open: false, scope: 'single', targetUnitId: null };
+    this.playRtsTrainingBuildingIdx = null;
+    this.playRtsBuildActive = false;
+    this.playRtsGhostValid = false;
+    this.playRtsGhostReason = null;
+    this.playRtsSwingTimer = 0;
+    this.playRtsGatherCooldown = 0;
+  }
+
+  private buildPlayRtsStateView(): RtsPlayStateView {
+    let activeTraining: RtsPlayStateView['activeTraining'] = null;
+    for (const pb of this.playRtsPlacedBuildings) {
+      if (pb.queue.length > 0) {
+        const head = pb.queue[0];
+        const bDef = getRtsBuildingDef(pb.buildingId);
+        const uDef = getRtsUnitDef(head.unitKind);
+        activeTraining = {
+          buildingLabel: bDef.label,
+          unitLabel: uDef.label,
+          progress: clamp(1 - head.remainingSec / Math.max(0.01, head.totalSec), 0, 1),
+          queueTotal: pb.queue.length,
+        };
+        break;
+      }
+    }
+
+    let trainingPanel: RtsTrainingPanelView | null = null;
+    if (
+      this.playRtsTrainingBuildingIdx !== null &&
+      this.playRtsPlacedBuildings[this.playRtsTrainingBuildingIdx]
+    ) {
+      const pb = this.playRtsPlacedBuildings[this.playRtsTrainingBuildingIdx];
+      const def = getRtsBuildingDef(pb.buildingId);
+      trainingPanel = {
+        open: true,
+        buildingIndex: this.playRtsTrainingBuildingIdx,
+        buildingId: pb.buildingId,
+        buildingLabel: def.label,
+        trainable: getTrainableUnitsForBuilding(pb.buildingId),
+        queue: pb.queue.map((q) => ({
+          id: q.id,
+          unitKind: q.unitKind,
+          label: getRtsUnitDef(q.unitKind).label,
+          remainingSec: Math.round(q.remainingSec * 10) / 10,
+          totalSec: q.totalSec,
+        })),
+      };
+    }
+
+    let orderMenu: RtsOrderMenuView | null = null;
+    if (this.playRtsOrderMenu.open) {
+      const targetUnit =
+        this.playRtsOrderMenu.scope === 'single'
+          ? this.playRtsUnits.find((u) => u.id === this.playRtsOrderMenu.targetUnitId) || null
+          : null;
+      orderMenu = {
+        open: true,
+        scope: this.playRtsOrderMenu.scope,
+        targetUnitId: targetUnit?.id ?? null,
+        targetName:
+          this.playRtsOrderMenu.scope === 'all'
+            ? `Todas (${this.playRtsUnits.length})`
+            : targetUnit?.name || 'Unidad',
+        currentOrder: targetUnit?.order ?? null,
+        unitCount: this.playRtsUnits.length,
+      };
+    }
+
+    return {
+      enabled: this.hasRtsFeaturesActive(),
+      resources: { ...this.playRtsResources },
+      aimTarget: this.playRtsAimTarget ? { ...this.playRtsAimTarget } : null,
+      aimUnit: this.playRtsAimUnit ? { ...this.playRtsAimUnit } : null,
+      aimBuilding: this.playRtsAimBuilding ? { ...this.playRtsAimBuilding } : null,
+      buildMode: {
+        active: this.playRtsBuildActive,
+        buildingId: this.playRtsSelectedBuilding,
+        rotationDeg: this.playRtsBuildRotationDeg,
+        valid: this.playRtsGhostValid,
+        reason: this.playRtsGhostReason,
+      },
+      placedCount: this.playRtsPlacedBuildings.length,
+      unitCount: this.playRtsUnits.length,
+      activeTraining,
+      trainingPanel,
+      orderMenu,
+    };
+  }
+
+  public togglePlayBuildMode(force?: boolean): void {
+    if (!this.playModeState.active) return;
+    const next = typeof force === 'boolean' ? force : !this.playRtsBuildActive;
+    if (next === this.playRtsBuildActive) return;
+    this.playRtsBuildActive = next;
+    if (next) {
+      this.playRtsOrderMenu.open = false;
+      this.playRtsTrainingBuildingIdx = null;
+      this.ensurePlayRtsGhostMesh(this.playRtsSelectedBuilding);
+    } else if (this.playRtsGhostMesh) {
+      this.playRtsGhostMesh.visible = false;
+    }
+    this.playRtsStateDirty = true;
+    this.playModeState.rts = this.buildPlayRtsStateView();
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  public selectPlayBuilding(id: RtsBuildingId): void {
+    if (!this.playModeState.active) return;
+    this.playRtsSelectedBuilding = id;
+    if (!this.playRtsBuildActive) {
+      this.playRtsBuildActive = true;
+    }
+    this.playRtsOrderMenu.open = false;
+    this.playRtsTrainingBuildingIdx = null;
+    this.ensurePlayRtsGhostMesh(id);
+    this.playRtsStateDirty = true;
+    this.playModeState.rts = this.buildPlayRtsStateView();
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  public rotatePlayBuilding(stepDeg = 45): void {
+    if (!this.playModeState.active || !this.playRtsBuildActive) return;
+    this.playRtsBuildRotationDeg = ((this.playRtsBuildRotationDeg + stepDeg) % 360 + 360) % 360;
+    this.playRtsStateDirty = true;
+    this.playModeState.rts = this.buildPlayRtsStateView();
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  public openPlayRtsOrderMenu(scope: 'single' | 'all' = 'all', unitId?: string | null): void {
+    if (!this.playModeState.active || this.playModeState.paused || this.playModeState.gameOver || this.playModeState.victory) {
+      return;
+    }
+    if (this.playRtsUnits.length === 0) {
+      this.callbacks.onToast(
+        'info',
+        'Todavía no tenés unidades. Construí un Centro Urbano o Cuartel (B) o agregá un Aldeano desde el Editor.'
+      );
+      return;
+    }
+    const useSingle = scope === 'single' && !!unitId && this.playRtsUnits.some((u) => u.id === unitId);
+    this.playRtsBuildActive = false;
+    if (this.playRtsGhostMesh) this.playRtsGhostMesh.visible = false;
+    this.playRtsTrainingBuildingIdx = null;
+    this.playRtsOrderMenu = {
+      open: true,
+      scope: useSingle ? 'single' : 'all',
+      targetUnitId: useSingle ? unitId! : null,
+    };
+    this.exitPointerLockSafely();
+    this.playRtsStateDirty = true;
+    this.playModeState.rts = this.buildPlayRtsStateView();
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  public closePlayRtsOrderMenu(): void {
+    if (!this.playRtsOrderMenu.open) return;
+    this.playRtsOrderMenu = { open: false, scope: 'single', targetUnitId: null };
+    this.playRtsStateDirty = true;
+    this.playModeState.rts = this.buildPlayRtsStateView();
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  public issuePlayRtsOrder(order: Exclude<RtsUnitOrder, 'idle'>): void {
+    if (!this.playModeState.active) return;
+    const targets =
+      this.playRtsOrderMenu.scope === 'single' && this.playRtsOrderMenu.targetUnitId
+        ? this.playRtsUnits.filter((u) => u.id === this.playRtsOrderMenu.targetUnitId)
+        : this.playRtsUnits;
+    if (targets.length === 0) {
+      this.closePlayRtsOrderMenu();
+      return;
+    }
+    const ringColor = getRtsOrderRingHex(order);
+    const meta = RTS_ORDER_META.find((m) => m.id === order);
+    targets.forEach((u, idx) => {
+      u.order = order;
+      u.targetNodeId = null;
+      u.actionTimer = 0.25;
+      if (order === 'defend') {
+        const angle = (idx / Math.max(1, targets.length)) * Math.PI * 2;
+        const r = targets.length > 1 ? 1.5 : 0;
+        u.guardPos.set(
+          this.playBody.pos.x + Math.cos(angle) * r,
+          this.playBody.pos.y,
+          this.playBody.pos.z + Math.sin(angle) * r
+        );
+      }
+      const mat = u.ringMesh.material as THREE.MeshBasicMaterial;
+      if (mat?.color) {
+        mat.color.setHex(ringColor);
+        mat.opacity = 0.85;
+      }
+    });
+    soundEngine.playSfx('unit_order');
+    const who =
+      targets.length === 1 ? `"${targets[0].name}"` : `${targets.length} unidades`;
+    this.callbacks.onToast(
+      'success',
+      `Orden "${meta?.label || order}" enviada a ${who}.`
+    );
+    this.playRtsOrderMenu = { open: false, scope: 'single', targetUnitId: null };
+    this.playRtsStateDirty = true;
+    this.playModeState.rts = this.buildPlayRtsStateView();
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  public openPlayRtsTraining(buildingIndex: number): void {
+    if (!this.playModeState.active || this.playModeState.paused || this.playModeState.gameOver || this.playModeState.victory) {
+      return;
+    }
+    const pb = this.playRtsPlacedBuildings[buildingIndex];
+    if (!pb || getTrainableUnitsForBuilding(pb.buildingId).length === 0) return;
+    this.playRtsBuildActive = false;
+    if (this.playRtsGhostMesh) this.playRtsGhostMesh.visible = false;
+    this.playRtsOrderMenu.open = false;
+    this.playRtsTrainingBuildingIdx = buildingIndex;
+    this.exitPointerLockSafely();
+    this.playRtsStateDirty = true;
+    this.playModeState.rts = this.buildPlayRtsStateView();
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  public closePlayRtsTraining(): void {
+    if (this.playRtsTrainingBuildingIdx === null) return;
+    this.playRtsTrainingBuildingIdx = null;
+    this.playRtsStateDirty = true;
+    this.playModeState.rts = this.buildPlayRtsStateView();
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  public queuePlayRtsUnitTraining(buildingIndex: number, unitKind: RtsUnitKind): boolean {
+    if (!this.playModeState.active) return false;
+    const pb = this.playRtsPlacedBuildings[buildingIndex];
+    if (!pb) return false;
+    const trainable = getTrainableUnitsForBuilding(pb.buildingId);
+    if (!trainable.includes(unitKind)) return false;
+    if (pb.queue.length >= 5) {
+      soundEngine.playSfx('build_error');
+      this.callbacks.onToast('warning', 'La cola de entrenamiento está llena (máx. 5).');
+      return false;
+    }
+    const uDef = getRtsUnitDef(unitKind);
+    if (!canAffordRtsCost(this.playRtsResources, uDef.cost)) {
+      soundEngine.playSfx('build_error');
+      this.callbacks.onToast(
+        'warning',
+        `Faltan recursos para ${uDef.label} (${formatRtsCostText(uDef.cost)}).`
+      );
+      return false;
+    }
+    this.playRtsResources = spendRtsCost(this.playRtsResources, uDef.cost);
+    this.playRtsQueueSeq += 1;
+    pb.queue.push({
+      id: `q_${this.playRtsQueueSeq}`,
+      unitKind,
+      remainingSec: uDef.trainTimeSec,
+      totalSec: uDef.trainTimeSec,
+    });
+    soundEngine.playSfx('unit_train_start');
+    this.callbacks.onToast(
+      'info',
+      `Entrenando ${uDef.label} (${uDef.trainTimeSec}s)…`
+    );
+    this.playRtsStateDirty = true;
+    this.playModeState.rts = this.buildPlayRtsStateView();
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+    return true;
+  }
+
+  public cancelPlayRtsUnitTraining(buildingIndex: number, queueId: string): void {
+    const pb = this.playRtsPlacedBuildings[buildingIndex];
+    if (!pb) return;
+    const idx = pb.queue.findIndex((q) => q.id === queueId);
+    if (idx === -1) return;
+    const [removed] = pb.queue.splice(idx, 1);
+    const uDef = getRtsUnitDef(removed.unitKind);
+    this.playRtsResources.wood += uDef.cost.wood ?? 0;
+    this.playRtsResources.stone += uDef.cost.stone ?? 0;
+    this.playRtsResources.gold += uDef.cost.gold ?? 0;
+    this.playRtsResources.food += uDef.cost.food ?? 0;
+    this.callbacks.onToast('info', `Entrenamiento de ${uDef.label} cancelado (recursos devueltos).`);
+    this.playRtsStateDirty = true;
+    this.playModeState.rts = this.buildPlayRtsStateView();
+    this.emitPlayTelemetry(true, 0);
+    this.emitState();
+  }
+
+  private spawnTrainedRtsUnit(
+    pb: SceneEngine['playRtsPlacedBuildings'][number],
+    kind: RtsUnitKind
+  ): void {
+    const def = getRtsUnitDef(kind);
+    const bDef = getRtsBuildingDef(pb.buildingId);
+    this.playRtsUnitSeq += 1;
+    const frontDist = bDef.dims.y * 0.5 + 1.25;
+    const lateral = ((this.playRtsUnitSeq % 3) - 1) * 0.9;
+    const sinR = Math.sin(pb.rotationRad);
+    const cosR = Math.cos(pb.rotationRad);
+    const wx = clamp(pb.group.position.x + sinR * frontDist + cosR * lateral, 0.5, this.dim.x - 0.5);
+    const wz = clamp(pb.group.position.z + cosR * frontDist - sinR * lateral, -this.dim.y + 0.5, -0.5);
+    const wy = this.terrain.enabled
+      ? sampleTerrainHeight(wx, -wz, this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid)
+      : 0;
+
+    const rig = createPlayAvatarRig({
+      preset: def.preset,
+      primaryColor: def.primaryColor,
+      secondaryColor: def.secondaryColor,
+      customMeshId: null,
+    });
+    const root = new THREE.Group();
+    root.position.set(wx, wy, wz);
+    root.rotation.y = pb.rotationRad;
+    root.add(rig.root);
+    const gearGroup = buildRtsUnitGearGroup(kind);
+    root.add(gearGroup);
+    const defaultOrder: RtsUnitOrder = kind === 'aldeano' ? 'gather' : 'defend';
+    const ringMesh = buildRtsOrderRingMesh(defaultOrder);
+    root.add(ringMesh);
+    this.scene.add(root);
+
+    const countSame = this.playRtsUnits.filter((u) => u.kind === kind).length + 1;
+    this.playRtsUnits.push({
+      id: `unit_${this.playRtsUnitSeq}`,
+      name: `${def.label} ${countSame}`,
+      kind,
+      order: defaultOrder,
+      isSceneNpc: false,
+      rig,
+      root,
+      ringMesh,
+      gearGroup,
+      pos: new THREE.Vector3(wx, wy, wz),
+      yaw: pb.rotationRad,
+      guardPos: new THREE.Vector3(wx, wy, wz),
+      targetNodeId: null,
+      actionTimer: 0.4,
+      swingTimer: 0,
+      walkSpeed: def.moveSpeed,
+    });
+    soundEngine.playSfx('unit_ready');
+    this.playParticles?.spawnMilestoneBurst(wx, wy + 0.9, wz, true);
+    this.callbacks.onToast(
+      'success',
+      `¡${def.label} listo en ${bDef.label}! (${defaultOrder === 'gather' ? 'Recolectando' : 'Defendiendo'})`
+    );
+    this.playRtsStateDirty = true;
+    this.needsRender = true;
+  }
+
+  public triggerPlayPrimaryAction(): void {
+    if (
+      !this.playModeState.active ||
+      this.playModeState.paused ||
+      this.playModeState.gameOver ||
+      this.playModeState.victory ||
+      this.playActiveDialogue ||
+      this.playRtsOrderMenu.open ||
+      this.playRtsTrainingBuildingIdx !== null
+    ) {
+      return;
+    }
+    if (this.playRtsBuildActive) {
+      this.tryPlacePlayRtsBuilding();
+      return;
+    }
+    if (this.playRtsAimBuilding && this.playRtsAimBuilding.trainable.length > 0) {
+      this.openPlayRtsTraining(this.playRtsAimBuilding.buildingIndex);
+      return;
+    }
+    if (this.playRtsAimUnit) {
+      this.openPlayRtsOrderMenu('single', this.playRtsAimUnit.unitId);
+      return;
+    }
+    if (this.playRtsAimTarget) {
+      this.tryGatherPlayRtsAimTarget();
+    }
+  }
+
+  private ensurePlayRtsGhostMesh(id: RtsBuildingId): void {
+    if (this.playRtsGhostMesh && this.playRtsGhostBuildingId === id) {
+      this.playRtsGhostMesh.visible = this.playRtsBuildActive;
+      return;
+    }
+    if (this.playRtsGhostMesh) {
+      if (this.playRtsGhostMesh.parent) this.playRtsGhostMesh.parent.remove(this.playRtsGhostMesh);
+      disposeObject3DDeep(this.playRtsGhostMesh);
+    }
+    const ghost = buildRtsBuildingMesh(id);
+    applyGhostMaterialTint(ghost, false);
+    ghost.visible = this.playRtsBuildActive;
+    ghost.traverse((ch) => {
+      ch.raycast = () => {};
+    });
+    this.scene.add(ghost);
+    this.playRtsGhostMesh = ghost;
+    this.playRtsGhostBuildingId = id;
+    this.playRtsGhostValid = false;
+  }
+
+  private setGhostTintColor(valid: boolean): void {
+    if (!this.playRtsGhostMesh) return;
+    const color = valid ? 0x22c55e : 0xef4444;
+    this.playRtsGhostMesh.traverse((ch) => {
+      const m = ch as THREE.Mesh;
+      if (m.isMesh && m.material && !Array.isArray(m.material)) {
+        const std = m.material as THREE.MeshStandardMaterial;
+        if (std.color && std.color.getHex() !== color) {
+          std.color.setHex(color);
+          std.emissive.setHex(color);
+        }
+      }
+    });
+  }
+
+  private tryGatherPlayRtsAimTarget(): boolean {
+    if (this.playRtsGatherCooldown > 0 || !this.playRtsAimTarget) return false;
+    const obj = this.objs.find((x) => x.id === this.playRtsAimTarget!.objId);
+    if (!obj || !obj.resourceNode?.enabled) return false;
+    const st = this.playRtsNodeStates.get(obj.id);
+    if (!st || st.amount <= 0) return false;
+
+    const cfg = obj.resourceNode;
+    const meta = RTS_RESOURCE_META[cfg.resourceType];
+    const gained = Math.min(cfg.yieldPerHit, st.amount);
+    st.amount -= gained;
+    st.wobbleTimer = 0.28;
+    this.playRtsSwingTimer = 0.28;
+    this.playRtsGatherCooldown = 0.3;
+    this.playRtsResources[cfg.resourceType] += gained;
+
+    const sfxMap: Record<RtsResourceType, 'gather_wood' | 'gather_stone' | 'gather_gold' | 'gather_food'> = {
+      wood: 'gather_wood',
+      stone: 'gather_stone',
+      gold: 'gather_gold',
+      food: 'gather_food',
+    };
+    soundEngine.playSfx(sfxMap[cfg.resourceType]);
+
+    // Visual depletion scale
+    const ratio = st.amount / Math.max(1, cfg.maxAmount);
+    const visualScale = 0.65 + 0.35 * ratio;
+    obj.h.scale.set(
+      st.baseScale.x * visualScale,
+      st.baseScale.y * visualScale,
+      st.baseScale.z * visualScale
+    );
+
+    if (st.amount <= 0) {
+      obj.h.visible = false;
+      obj.col = false;
+      st.respawnLeft = cfg.respawnSec > 0 ? cfg.respawnSec : 0;
+      this.playRtsAimTarget = null;
+      this.callbacks.onToast(
+        'info',
+        `+${gained} ${meta.label} (${obj.nombre} agotado${cfg.respawnSec > 0 ? `, reaparece en ${cfg.respawnSec}s` : ''}).`
+      );
+    } else {
+      this.callbacks.onToast(
+        'success',
+        `+${gained} ${meta.label} (total: ${this.playRtsResources[cfg.resourceType]})`
+      );
+    }
+
+    this.playParticles?.spawnMilestoneBurst(
+      obj.h.position.x,
+      obj.h.position.y + 0.85,
+      obj.h.position.z,
+      false
+    );
+    this.playCamShake.addImpact(0.14);
+    this.playRtsStateDirty = true;
+    this.needsRender = true;
+    return true;
+  }
+
+  private tryPlacePlayRtsBuilding(): boolean {
+    if (!this.playRtsBuildActive) return false;
+    const def = getRtsBuildingDef(this.playRtsSelectedBuilding);
+    if (!canAffordRtsCost(this.playRtsResources, def.cost)) {
+      soundEngine.playSfx('build_error');
+      this.callbacks.onToast(
+        'warning',
+        `Faltan recursos para ${def.label} (${formatRtsCostText(def.cost)}).`
+      );
+      return false;
+    }
+    if (!this.playRtsGhostValid) {
+      soundEngine.playSfx('build_error');
+      this.callbacks.onToast(
+        'warning',
+        this.playRtsGhostReason === 'bounds'
+          ? 'No se puede construir fuera del mapa.'
+          : 'El lugar está bloqueado por otro objeto o por tu personaje.'
+      );
+      return false;
+    }
+
+    this.playRtsResources = spendRtsCost(this.playRtsResources, def.cost);
+    const group = buildRtsBuildingMesh(def.id);
+    group.position.copy(this.playRtsGhostPos);
+    group.rotation.y = (this.playRtsBuildRotationDeg * Math.PI) / 180;
+    group.scale.set(0.01, 0.01, 0.01);
+    this.scene.add(group);
+
+    // Solid axis-aligned collider for the placed building
+    const rotRad = (this.playRtsBuildRotationDeg * Math.PI) / 180;
+    const absCos = Math.abs(Math.cos(rotRad));
+    const absSin = Math.abs(Math.sin(rotRad));
+    const colW = def.dims.x * absCos + def.dims.y * absSin;
+    const colD = def.dims.x * absSin + def.dims.y * absCos;
+    const colGeo = new THREE.BoxGeometry(colW, def.dims.z, colD);
+    const colMat = new THREE.MeshBasicMaterial({ visible: false });
+    const collider = new THREE.Mesh(colGeo, colMat);
+    collider.position.set(
+      this.playRtsGhostPos.x,
+      this.playRtsGhostPos.y + def.dims.z * 0.5,
+      this.playRtsGhostPos.z
+    );
+    collider.userData.isRtsBuildingCollider = true;
+    collider.updateMatrixWorld(true);
+    this.scene.add(collider);
+    const box = new THREE.Box3().setFromObject(collider);
+
+    this.playRtsPlacedBuildings.push({
+      group,
+      collider,
+      box,
+      spawnAnim: 0,
+      buildProgress: 0.2,
+      buildingId: def.id,
+      rotationRad: rotRad,
+      queue: [],
+    });
+    this.playRtsSwingTimer = 0.28;
+    soundEngine.playSfx('build_place');
+    this.playParticles?.spawnMilestoneBurst(
+      this.playRtsGhostPos.x,
+      this.playRtsGhostPos.y + 0.6,
+      this.playRtsGhostPos.z,
+      true
+    );
+    this.playCamShake.addImpact(0.2);
+    this.callbacks.onToast('success', `Construiste "${def.label}".`);
+    this.playRtsStateDirty = true;
+    this.needsRender = true;
+    return true;
+  }
+
+  private stepPlayRtsRuntime(dt: number, colliders: THREE.Object3D[]): void {
+    if (this.playRtsGatherCooldown > 0) this.playRtsGatherCooldown = Math.max(0, this.playRtsGatherCooldown - dt);
+    if (this.playRtsSwingTimer > 0) this.playRtsSwingTimer = Math.max(0, this.playRtsSwingTimer - dt);
+
+    // Animate wobble & respawn timers on resource nodes
+    for (const o of this.objs) {
+      if (!o.resourceNode?.enabled) continue;
+      const st = this.playRtsNodeStates.get(o.id);
+      if (!st) continue;
+      if (st.amount <= 0 && st.respawnLeft > 0) {
+        st.respawnLeft -= dt;
+        if (st.respawnLeft <= 0) {
+          st.amount = o.resourceNode.maxAmount;
+          st.respawnLeft = 0;
+          o.h.visible = st.origVisible;
+          o.col = st.origCol;
+          o.h.scale.copy(st.baseScale);
+          this.playRtsStateDirty = true;
+        }
+      }
+      if (st.wobbleTimer > 0) {
+        st.wobbleTimer = Math.max(0, st.wobbleTimer - dt);
+        const rig = this.resourceNodeRigs.get(o);
+        if (rig) {
+          const w = Math.sin(st.wobbleTimer * 42) * (st.wobbleTimer / 0.28) * 0.09;
+          rig.rotation.set(w * 0.6, 0, w);
+        }
+      }
+    }
+
+    // Construction progress, pop-in animation, windmill sails & unit training queues
+    for (const pb of this.playRtsPlacedBuildings) {
+      if (pb.buildProgress < 1) {
+        pb.buildProgress = Math.min(1, pb.buildProgress + dt * 0.48);
+        const s = 0.25 + 0.75 * (1 - Math.pow(1 - pb.buildProgress, 3));
+        pb.group.scale.set(1, s, 1);
+      } else if (pb.spawnAnim < 1) {
+        pb.spawnAnim = Math.min(1, pb.spawnAnim + dt * 5);
+        const bounce = 1 + Math.sin(pb.spawnAnim * Math.PI) * 0.06;
+        pb.group.scale.set(bounce, bounce, bounce);
+      } else {
+        pb.group.scale.set(1, 1, 1);
+      }
+      if (pb.buildingId === 'molino') {
+        const sails = pb.group.getObjectByName('windmill_sails');
+        if (sails) sails.rotation.z += dt * 0.85;
+      }
+      if (pb.queue.length > 0 && pb.buildProgress >= 1) {
+        const head = pb.queue[0];
+        head.remainingSec -= dt;
+        this.playRtsStateDirty = true;
+        if (head.remainingSec <= 0) {
+          pb.queue.shift();
+          this.spawnTrainedRtsUnit(pb, head.unitKind);
+        }
+      }
+    }
+
+    // Step AI for villagers, troops & commanded scene NPCs
+    this.stepPlayRtsUnits(dt);
+
+    // Build mode ghost placement raycast & validation
+    if (this.playRtsBuildActive) {
+      this.ensurePlayRtsGhostMesh(this.playRtsSelectedBuilding);
+      const ghost = this.playRtsGhostMesh;
+      if (ghost) {
+        const def = getRtsBuildingDef(this.playRtsSelectedBuilding);
+        const ray = new THREE.Raycaster();
+        ray.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+        let hitPt: THREE.Vector3 | null = null;
+        if (this.terrain.enabled && this.terrainMesh) {
+          const tHits = ray.intersectObject(this.terrainMesh, false);
+          if (tHits.length && tHits[0].distance <= 18) {
+            hitPt = tHits[0].point.clone();
+          }
+        }
+        if (!hitPt) {
+          const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+          const pHit = new THREE.Vector3();
+          if (ray.ray.intersectPlane(plane, pHit)) {
+            const dist = pHit.distanceTo(this.camera.position);
+            if (dist >= 1.5 && dist <= 18) {
+              hitPt = pHit;
+            }
+          }
+        }
+        if (!hitPt) {
+          const fwd = new THREE.Vector3();
+          this.camera.getWorldDirection(fwd);
+          fwd.y = 0;
+          if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+          fwd.normalize();
+          const dist = 5.5;
+          const rawX = this.playBody.pos.x + fwd.x * dist;
+          const rawZ = this.playBody.pos.z + fwd.z * dist;
+          const groundY = this.terrain.enabled
+            ? sampleTerrainHeight(
+                clamp(rawX, 0, this.dim.x),
+                clamp(-rawZ, 0, this.dim.y),
+                this.dim.x,
+                this.dim.y,
+                this.terrain,
+                this.terrainSculptGrid
+              )
+            : 0;
+          hitPt = new THREE.Vector3(rawX, groundY, rawZ);
+        }
+        const snappedX = Math.round(hitPt.x * 2) / 2;
+        const snappedZ = Math.round(hitPt.z * 2) / 2;
+        const snappedUy = -snappedZ;
+        const groundY = this.terrain.enabled
+          ? sampleTerrainHeight(
+              clamp(snappedX, 0, this.dim.x),
+              clamp(snappedUy, 0, this.dim.y),
+              this.dim.x,
+              this.dim.y,
+              this.terrain,
+              this.terrainSculptGrid
+            )
+          : 0;
+        this.playRtsGhostPos.set(snappedX, groundY, snappedZ);
+        ghost.position.copy(this.playRtsGhostPos);
+        ghost.rotation.y = (this.playRtsBuildRotationDeg * Math.PI) / 180;
+        ghost.visible = true;
+
+        const rotRad = (this.playRtsBuildRotationDeg * Math.PI) / 180;
+        const halfW = (def.dims.x * Math.abs(Math.cos(rotRad)) + def.dims.y * Math.abs(Math.sin(rotRad))) * 0.5;
+        const halfD = (def.dims.x * Math.abs(Math.sin(rotRad)) + def.dims.y * Math.abs(Math.cos(rotRad))) * 0.5;
+        const inBounds =
+          snappedX - halfW >= -0.05 &&
+          snappedX + halfW <= this.dim.x + 0.05 &&
+          snappedUy - halfD >= -0.05 &&
+          snappedUy + halfD <= this.dim.y + 0.05;
+
+        const ghostBox = new THREE.Box3(
+          new THREE.Vector3(snappedX - halfW + 0.1, groundY + 0.08, snappedZ - halfD + 0.1),
+          new THREE.Vector3(snappedX + halfW - 0.1, groundY + def.dims.z, snappedZ + halfD - 0.1)
+        );
+        const playerBox = new THREE.Box3(
+          new THREE.Vector3(this.playBody.pos.x - 0.35, this.playBody.pos.y, this.playBody.pos.z - 0.35),
+          new THREE.Vector3(this.playBody.pos.x + 0.35, this.playBody.pos.y + 1.6, this.playBody.pos.z + 0.35)
+        );
+        let blocked = ghostBox.intersectsBox(playerBox);
+        if (!blocked) {
+          const tmpBox = new THREE.Box3();
+          for (const col of colliders) {
+            tmpBox.setFromObject(col);
+            if (ghostBox.intersectsBox(tmpBox)) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+        const canAfford = canAffordRtsCost(this.playRtsResources, def.cost);
+        const nextValid = inBounds && !blocked && canAfford;
+        const nextReason: 'resources' | 'blocked' | 'bounds' | null = !inBounds
+          ? 'bounds'
+          : blocked
+          ? 'blocked'
+          : !canAfford
+          ? 'resources'
+          : null;
+        if (nextValid !== this.playRtsGhostValid || nextReason !== this.playRtsGhostReason) {
+          this.playRtsGhostValid = nextValid;
+          this.playRtsGhostReason = nextReason;
+          this.playRtsStateDirty = true;
+        }
+        this.setGhostTintColor(nextValid);
+      }
+      if (this.playRtsAimTarget || this.playRtsAimUnit || this.playRtsAimBuilding) {
+        this.playRtsAimTarget = null;
+        this.playRtsAimUnit = null;
+        this.playRtsAimBuilding = null;
+        this.playRtsStateDirty = true;
+      }
+      return;
+    }
+
+    // 1) Raycast against trainable placed buildings (Centro Urbano / Cuartel)
+    let nextBuilding: RtsBuildingTargetView | null = null;
+    let nextUnit: RtsUnitTargetView | null = null;
+    let nextAim: RtsAimTargetView | null = null;
+    const centerRay = new THREE.Raycaster();
+    centerRay.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+
+    const trainableEntries = this.playRtsPlacedBuildings
+      .map((pb, idx) => ({ pb, idx }))
+      .filter((e) => getTrainableUnitsForBuilding(e.pb.buildingId).length > 0);
+    if (trainableEntries.length > 0) {
+      centerRay.far = 8.5;
+      const bHits = centerRay.intersectObjects(
+        trainableEntries.map((e) => e.pb.group),
+        true
+      );
+      if (bHits.length > 0) {
+        const hitObj = bHits[0].object;
+        const found = trainableEntries.find(({ pb }) => {
+          let cur: THREE.Object3D | null = hitObj;
+          while (cur) {
+            if (cur === pb.group) return true;
+            cur = cur.parent;
+          }
+          return false;
+        });
+        if (found) {
+          const def = getRtsBuildingDef(found.pb.buildingId);
+          const head = found.pb.queue[0];
+          nextBuilding = {
+            buildingIndex: found.idx,
+            buildingId: found.pb.buildingId,
+            label: def.label,
+            trainable: getTrainableUnitsForBuilding(found.pb.buildingId),
+            queueCount: found.pb.queue.length,
+            progress: head
+              ? clamp(1 - head.remainingSec / Math.max(0.01, head.totalSec), 0, 1)
+              : 0,
+            distance: Math.round(bHits[0].distance * 10) / 10,
+          };
+        }
+      }
+    }
+
+    // 2) Raycast / cone check against commandable units & friendly NPCs
+    if (!nextBuilding && this.playRtsUnits.length > 0) {
+      const fwd = new THREE.Vector3();
+      this.camera.getWorldDirection(fwd);
+      fwd.y = 0;
+      if (fwd.lengthSq() > 1e-4) fwd.normalize();
+      let bestDist = 6.2;
+      for (const u of this.playRtsUnits) {
+        const dx = u.pos.x - this.playBody.pos.x;
+        const dz = u.pos.z - this.playBody.pos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < bestDist && dist > 0.15) {
+          const dot = (dx * fwd.x + dz * fwd.z) / dist;
+          if (dot > 0.88 || (dist < 2.2 && dot > 0.68)) {
+            bestDist = dist;
+            nextUnit = {
+              unitId: u.id,
+              name: u.name,
+              kind: u.kind,
+              order: u.order,
+              statusLabel: getRtsOrderLabel(u.order),
+              distance: Math.round(dist * 10) / 10,
+              isSceneNpc: u.isSceneNpc,
+            };
+          }
+        }
+      }
+    }
+
+    // 3) Center-screen reticle raycast against active resource nodes
+    if (!nextBuilding && !nextUnit) {
+      const nodeObjs = this.objs.filter((o) => {
+        if (!o.resourceNode?.enabled || !o.h.visible) return false;
+        const st = this.playRtsNodeStates.get(o.id);
+        return !!st && st.amount > 0;
+      });
+      if (nodeObjs.length > 0) {
+        centerRay.far = 6.2;
+        const hits = centerRay.intersectObjects(
+          nodeObjs.map((o) => o.h),
+          true
+        );
+        if (hits.length > 0) {
+          const hitObj = hits[0].object;
+          const matched = nodeObjs.find((o) => {
+            let cur: THREE.Object3D | null = hitObj;
+            while (cur) {
+              if (cur === o.h) return true;
+              cur = cur.parent;
+            }
+            return false;
+          });
+          if (matched && matched.resourceNode) {
+            const st = this.playRtsNodeStates.get(matched.id)!;
+            nextAim = {
+              objId: matched.id,
+              name: matched.nombre,
+              resourceType: matched.resourceNode.resourceType,
+              amount: st.amount,
+              maxAmount: matched.resourceNode.maxAmount,
+              yieldPerHit: matched.resourceNode.yieldPerHit,
+              distance: Math.round(hits[0].distance * 10) / 10,
+            };
+          }
+        }
+        // Fallback: nearest resource node within 2.9m in front of player
+        if (!nextAim) {
+          const fwd = new THREE.Vector3();
+          this.camera.getWorldDirection(fwd);
+          fwd.y = 0;
+          if (fwd.lengthSq() > 1e-4) fwd.normalize();
+          let bestDist = 3.0;
+          for (const o of nodeObjs) {
+            const dx = o.h.position.x - this.playBody.pos.x;
+            const dz = o.h.position.z - this.playBody.pos.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist < bestDist && dist > 0.01) {
+              const dot = (dx * fwd.x + dz * fwd.z) / dist;
+              if (dot > 0.35) {
+                const st = this.playRtsNodeStates.get(o.id)!;
+                bestDist = dist;
+                nextAim = {
+                  objId: o.id,
+                  name: o.nombre,
+                  resourceType: o.resourceNode!.resourceType,
+                  amount: st.amount,
+                  maxAmount: o.resourceNode!.maxAmount,
+                  yieldPerHit: o.resourceNode!.yieldPerHit,
+                  distance: Math.round(dist * 10) / 10,
+                };
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const prevKey = `${this.playRtsAimTarget?.objId || ''}:${this.playRtsAimTarget?.amount || ''}|${this.playRtsAimUnit?.unitId || ''}:${this.playRtsAimUnit?.order || ''}|${this.playRtsAimBuilding?.buildingIndex ?? ''}:${this.playRtsAimBuilding?.queueCount || 0}`;
+    const nextKey = `${nextAim?.objId || ''}:${nextAim?.amount || ''}|${nextUnit?.unitId || ''}:${nextUnit?.order || ''}|${nextBuilding?.buildingIndex ?? ''}:${nextBuilding?.queueCount || 0}`;
+    if (prevKey !== nextKey) {
+      this.playRtsAimTarget = nextAim;
+      this.playRtsAimUnit = nextUnit;
+      this.playRtsAimBuilding = nextBuilding;
+      this.playRtsStateDirty = true;
+    }
+  }
+
+  private stepPlayRtsUnits(dt: number): void {
+    if (this.playRtsUnits.length === 0) return;
+    for (let i = 0; i < this.playRtsUnits.length; i++) {
+      const u = this.playRtsUnits[i];
+      if (u.swingTimer > 0) u.swingTimer = Math.max(0, u.swingTimer - dt);
+      if (u.actionTimer > 0) u.actionTimer = Math.max(0, u.actionTimer - dt);
+
+      // Keep position synced if idle scene NPC was moved by patrol
+      if (u.isSceneNpc && u.order === 'idle') {
+        u.root.getWorldPosition(u.pos);
+        continue;
+      }
+
+      let targetX = u.pos.x;
+      let targetZ = u.pos.z;
+      let stopDist = 0.6;
+      let moving = false;
+      let doingWork = false;
+      const uDef = getRtsUnitDef(u.kind);
+
+      if (u.order === 'gather') {
+        // Find active target node or nearest active resource node
+        let nodeObj = u.targetNodeId
+          ? this.objs.find((o) => {
+              if (o.id !== u.targetNodeId || !o.resourceNode?.enabled || !o.h.visible) return false;
+              const st = this.playRtsNodeStates.get(o.id);
+              return !!st && st.amount > 0;
+            })
+          : undefined;
+        if (!nodeObj) {
+          let bestD = Infinity;
+          for (const o of this.objs) {
+            if (!o.resourceNode?.enabled || !o.h.visible) continue;
+            const st = this.playRtsNodeStates.get(o.id);
+            if (!st || st.amount <= 0) continue;
+            const d = Math.hypot(o.h.position.x - u.pos.x, o.h.position.z - u.pos.z);
+            if (d < bestD) {
+              bestD = d;
+              nodeObj = o;
+            }
+          }
+          u.targetNodeId = nodeObj?.id ?? null;
+        }
+        if (nodeObj && nodeObj.resourceNode) {
+          targetX = nodeObj.h.position.x;
+          targetZ = nodeObj.h.position.z;
+          stopDist = 1.65;
+          const dist = Math.hypot(targetX - u.pos.x, targetZ - u.pos.z);
+          if (dist <= stopDist + 0.25) {
+            doingWork = true;
+            u.yaw = Math.atan2(targetX - u.pos.x, targetZ - u.pos.z);
+            if (u.actionTimer <= 0) {
+              u.actionTimer = uDef.gatherIntervalSec;
+              u.swingTimer = 0.35;
+              const st = this.playRtsNodeStates.get(nodeObj.id);
+              if (st && st.amount > 0) {
+                const gain = Math.min(uDef.gatherAmount, st.amount);
+                st.amount -= gain;
+                st.wobbleTimer = 0.24;
+                this.playRtsResources[nodeObj.resourceNode.resourceType] += gain;
+                const ratio = st.amount / Math.max(1, nodeObj.resourceNode.maxAmount);
+                const vs = 0.65 + 0.35 * ratio;
+                nodeObj.h.scale.set(
+                  st.baseScale.x * vs,
+                  st.baseScale.y * vs,
+                  st.baseScale.z * vs
+                );
+                if (st.amount <= 0) {
+                  nodeObj.h.visible = false;
+                  nodeObj.col = false;
+                  st.respawnLeft = nodeObj.resourceNode.respawnSec > 0 ? nodeObj.resourceNode.respawnSec : 0;
+                  u.targetNodeId = null;
+                }
+                this.playParticles?.spawnMilestoneBurst(
+                  nodeObj.h.position.x,
+                  nodeObj.h.position.y + 0.7,
+                  nodeObj.h.position.z,
+                  false
+                );
+                this.playRtsStateDirty = true;
+              }
+            }
+          } else {
+            moving = true;
+          }
+        }
+      } else if (u.order === 'build') {
+        const incomplete = this.playRtsPlacedBuildings
+          .filter((pb) => pb.buildProgress < 1)
+          .sort(
+            (a, b) =>
+              Math.hypot(a.group.position.x - u.pos.x, a.group.position.z - u.pos.z) -
+              Math.hypot(b.group.position.x - u.pos.x, b.group.position.z - u.pos.z)
+          )[0];
+        const fallbackBuilding =
+          incomplete || this.playRtsPlacedBuildings[this.playRtsPlacedBuildings.length - 1];
+        if (fallbackBuilding) {
+          targetX = fallbackBuilding.group.position.x;
+          targetZ = fallbackBuilding.group.position.z;
+          const bDef = getRtsBuildingDef(fallbackBuilding.buildingId);
+          stopDist = Math.max(bDef.dims.x, bDef.dims.y) * 0.55 + 1.05;
+          const dist = Math.hypot(targetX - u.pos.x, targetZ - u.pos.z);
+          if (dist <= stopDist + 0.35) {
+            u.yaw = Math.atan2(targetX - u.pos.x, targetZ - u.pos.z);
+            if (incomplete) {
+              doingWork = true;
+              incomplete.buildProgress = Math.min(1, incomplete.buildProgress + dt * 1.15);
+              if (u.actionTimer <= 0) {
+                u.actionTimer = 0.55;
+                u.swingTimer = 0.32;
+                this.playParticles?.spawnMilestoneBurst(
+                  incomplete.group.position.x,
+                  incomplete.group.position.y + 0.9,
+                  incomplete.group.position.z,
+                  false
+                );
+              }
+            }
+          } else {
+            moving = true;
+          }
+        }
+      } else if (u.order === 'follow') {
+        const angle = (i * 1.25) + this.yaw + Math.PI;
+        targetX = this.playBody.pos.x + Math.sin(angle) * 2.25;
+        targetZ = this.playBody.pos.z + Math.cos(angle) * 2.25;
+        stopDist = 0.55;
+        if (Math.hypot(targetX - u.pos.x, targetZ - u.pos.z) > stopDist) {
+          moving = true;
+        } else {
+          u.yaw = Math.atan2(
+            this.playBody.pos.x - u.pos.x,
+            this.playBody.pos.z - u.pos.z
+          );
+        }
+      } else if (u.order === 'defend') {
+        targetX = u.guardPos.x;
+        targetZ = u.guardPos.z;
+        stopDist = 0.45;
+        if (Math.hypot(targetX - u.pos.x, targetZ - u.pos.z) > stopDist) {
+          moving = true;
+        }
+      }
+
+      let curSpeed = 0;
+      if (moving) {
+        const dx = targetX - u.pos.x;
+        const dz = targetZ - u.pos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.05) {
+          const step = Math.min(dist - stopDist * 0.4, u.walkSpeed * dt);
+          if (step > 0) {
+            u.pos.x += (dx / dist) * step;
+            u.pos.z += (dz / dist) * step;
+            u.yaw = Math.atan2(dx, dz);
+            curSpeed = u.walkSpeed;
+          }
+        }
+      }
+
+      // Light separation so units don't stack directly on top of each other
+      for (let j = 0; j < this.playRtsUnits.length; j++) {
+        if (i === j) continue;
+        const o = this.playRtsUnits[j];
+        const sx = u.pos.x - o.pos.x;
+        const sz = u.pos.z - o.pos.z;
+        const sd = Math.hypot(sx, sz);
+        if (sd > 0.001 && sd < 0.85) {
+          const push = (0.85 - sd) * 1.8 * dt;
+          u.pos.x += (sx / sd) * push;
+          u.pos.z += (sz / sd) * push;
+        }
+      }
+
+      u.pos.x = clamp(u.pos.x, 0.4, this.dim.x - 0.4);
+      u.pos.z = clamp(u.pos.z, -this.dim.y + 0.4, -0.4);
+      const groundY = this.terrain.enabled
+        ? sampleTerrainHeight(u.pos.x, -u.pos.z, this.dim.x, this.dim.y, this.terrain, this.terrainSculptGrid)
+        : 0;
+      u.pos.y = groundY;
+      u.root.position.set(u.pos.x, u.pos.y, u.pos.z);
+      u.root.rotation.y = u.yaw;
+
+      if (u.rig) {
+        animatePlayAvatarRig(u.rig, dt, {
+          speed: doingWork ? 0.2 : curSpeed,
+          grounded: true,
+          climbing: false,
+          pickupPulse: u.swingTimer > 0 ? Math.min(1, u.swingTimer / 0.35) : 0,
+        });
+      }
+      if (u.gearGroup) {
+        u.gearGroup.rotation.x = u.swingTimer > 0 ? Math.sin((1 - u.swingTimer / 0.35) * Math.PI) * 0.55 : 0;
+      }
+    }
+  }
+
+  private syncPlayRtsToolRig(dt: number, horizontalSpeed: number): void {
+    const rig = this.playRtsToolRig;
+    if (!rig) return;
+    const showTool =
+      this.playModeState.active &&
+      this.playModeState.perspective === 'first' &&
+      !this.playModeState.paused &&
+      !this.playModeState.gameOver &&
+      !this.playModeState.victory &&
+      this.playVehiclePhase === 'none' &&
+      (this.playRtsBuildActive || !!this.playRtsAimTarget || this.hasRtsFeaturesActive());
+    rig.root.visible = showTool;
+    if (!showTool) return;
+
+    const targetType = this.playRtsBuildActive
+      ? 'hammer'
+      : this.playRtsAimTarget?.resourceType || 'wood';
+    rig.axe.visible = targetType === 'wood';
+    rig.pickaxe.visible = targetType === 'stone' || targetType === 'gold';
+    rig.basket.visible = targetType === 'food';
+    rig.hammer.visible = targetType === 'hammer';
+
+    this.playRtsToolBobTime += Math.max(0.001, dt) * (horizontalSpeed > 0.35 ? 8.5 : 1.6);
+    const bobAmp = horizontalSpeed > 0.35 ? 0.022 : 0.006;
+    const bobX = Math.cos(this.playRtsToolBobTime * 0.5) * bobAmp;
+    const bobY = Math.abs(Math.sin(this.playRtsToolBobTime)) * bobAmp;
+
+    let swingRot = 0;
+    let swingPush = 0;
+    if (this.playRtsSwingTimer > 0) {
+      const p = 1 - this.playRtsSwingTimer / 0.28;
+      swingRot = Math.sin(p * Math.PI) * 1.15;
+      swingPush = Math.sin(p * Math.PI) * 0.14;
+    }
+
+    const offset = new THREE.Vector3(0.42 + bobX, -0.44 - bobY, -0.68 - swingPush);
+    offset.applyQuaternion(this.camera.quaternion);
+    rig.root.position.copy(this.camera.position).add(offset);
+    rig.root.quaternion.copy(this.camera.quaternion);
+    rig.pivot.rotation.set(-0.16 - swingRot, 0.52, -0.14 + swingRot * 0.3);
+  }
+
+  // ==================== Visual Logic Editor Runtime ====================
+
+  public getLogicGraphs(): LogicGraphDef[] {
+    return cloneLogicGraphs(this.logicGraphs);
+  }
+
+  public setLogicGraphs(graphs: LogicGraphDef[], opts?: { silent?: boolean }): void {
+    this.logicGraphs = normalizeLogicGraphs(graphs);
+    this.dirty = true;
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+    if (!opts?.silent) {
+      this.callbacks.onToast('success', 'Flujos lógicos guardados en la escena.');
+    }
+  }
+
+  public addLogicGraphTemplate(templateId: string): LogicGraphDef {
+    const tpl = LOGIC_TEMPLATES.find((t) => t.id === templateId) ?? LOGIC_TEMPLATES[0];
+    const created = tpl.build();
+    this.logicGraphs = [...this.logicGraphs, created];
+    this.dirty = true;
+    this.commit();
+    this.planAutoSave();
+    this.emitState();
+    return created;
+  }
+
+  private stepPlayLogicZones(
+    dt: number,
+    interactPressed: boolean
+  ): { endedFrame: boolean; stateDirty: boolean } {
+    if (!this.playModeState.active || this.logicGraphs.length === 0) {
+      return { endedFrame: false, stateDirty: false };
+    }
+    this.playLogicCooldowns.forEach((v, k) => {
+      const next = v - dt;
+      if (next <= 0) this.playLogicCooldowns.delete(k);
+      else this.playLogicCooldowns.set(k, next);
+    });
+
+    const watchedZoneIds = new Set<string>();
+    const watchedKeyIds = new Set<string>();
+    let hasAnyZone = false;
+    let hasAnyKey = false;
+    for (const g of this.logicGraphs) {
+      if (!g.enabled) continue;
+      for (const n of g.nodes) {
+        if (n.kind === 'event_enter_zone') {
+          if (n.config.targetObjId) watchedZoneIds.add(n.config.targetObjId);
+          else hasAnyZone = true;
+        } else if (n.kind === 'event_key_press') {
+          if (n.config.targetObjId) watchedKeyIds.add(n.config.targetObjId);
+          else hasAnyKey = true;
+        }
+      }
+    }
+    if (!watchedZoneIds.size && !watchedKeyIds.size && !hasAnyZone && !hasAnyKey) {
+      return { endedFrame: false, stateDirty: false };
+    }
+
+    let stateDirty = false;
+    let endedFrame = false;
+    for (const o of this.objs) {
+      if (this.playHiddenObjIds.has(o.id) || o.npc?.enabled || o.resourceNode?.enabled) continue;
+      const watchZone = watchedZoneIds.has(o.id) || (hasAnyZone && !!o.isTriggerZone);
+      const watchKey = watchedKeyIds.has(o.id) || (hasAnyKey && !!o.isTriggerZone);
+      if (!watchZone && !watchKey) continue;
+
+      if (watchZone) {
+        const inside = detectPlayerObjectTriggerOverlap(
+          this.playBody.pos,
+          DEFAULT_PLAY_CONFIG.radius,
+          DEFAULT_PLAY_CONFIG.height,
+          o,
+          o.isTriggerZone ? 0.2 : 0.35
+        );
+        const wasInside = this.playLogicInsideObjIds.has(o.id);
+        if (inside && !wasInside) {
+          this.playLogicInsideObjIds.add(o.id);
+          const res = this.firePlayLogicEvent('event_enter_zone', {
+            objId: o.id,
+            objName: o.nombre,
+          });
+          if (res.stateDirty) stateDirty = true;
+          if (res.endedFrame) {
+            endedFrame = true;
+            break;
+          }
+        } else if (!inside && wasInside) {
+          this.playLogicInsideObjIds.delete(o.id);
+        }
+      }
+      if (watchKey && interactPressed) {
+        const near = detectPlayerObjectTriggerOverlap(
+          this.playBody.pos,
+          DEFAULT_PLAY_CONFIG.radius,
+          DEFAULT_PLAY_CONFIG.height,
+          o,
+          1.15
+        );
+        if (near) {
+          const res = this.firePlayLogicEvent('event_key_press', {
+            objId: o.id,
+            objName: o.nombre,
+          });
+          if (res.stateDirty) stateDirty = true;
+          if (res.endedFrame) {
+            endedFrame = true;
+            break;
+          }
+        }
+      }
+    }
+    return { endedFrame, stateDirty };
+  }
+
+  private evaluateLogicCondition(node: LogicNodeDef): boolean {
+    const c = node.config || {};
+    switch (node.kind) {
+      case 'cond_has_key': {
+        const req = (c.targetName || '').trim();
+        if (!req) return this.playCollectedKeyNames.length > 0;
+        const tok = this.normalizeKeyToken(req);
+        return this.playCollectedKeyNames.some((k) => this.normalizeKeyToken(k) === tok);
+      }
+      case 'cond_has_item': {
+        const req = (c.targetName || '').trim();
+        if (!req) return this.playInventory.length > 0;
+        return this.countPlayInventoryItemByName(req) > 0;
+      }
+      case 'cond_score_gte':
+        return this.playScore >= (c.value ?? 20);
+      case 'cond_coins_gte':
+        return this.playCoinsCollected >= (c.value ?? 3);
+      case 'cond_var_compare': {
+        const vName = (c.targetName || this.playHud.variables[0]?.name || '').trim();
+        const cur = vName ? this.playVariables[vName] ?? 0 : 0;
+        const target = c.value ?? 1;
+        if (c.op === 'eq') return cur === target;
+        if (c.op === 'lte') return cur <= target;
+        return cur >= target;
+      }
+      case 'cond_quest_done': {
+        const req = (c.targetName || '').trim().toLowerCase();
+        const defs = this.playHud.quests || [];
+        if (!req) return this.playCompletedQuestIds.size > 0;
+        const match = defs.find((q) => q.title.trim().toLowerCase().includes(req));
+        return match ? this.playCompletedQuestIds.has(match.id) : false;
+      }
+      case 'cond_lives_gte':
+        return this.playModeState.lives >= (c.value ?? 2);
+      case 'cond_once':
+        if (this.playLogicOnceNodeIds.has(node.id)) return false;
+        this.playLogicOnceNodeIds.add(node.id);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private isNpcUsedByLogic(obj: SceneObject): boolean {
+    if (!this.logicGraphs.length) return false;
+    for (const g of this.logicGraphs) {
+      if (!g.enabled) continue;
+      for (const n of g.nodes) {
+        if (n.kind === 'event_npc_talk') {
+          if (!n.config?.targetObjId || n.config.targetObjId === obj.id) {
+            return true;
+          }
+        }
+        if (
+          (n.kind === 'act_npc_hint' ||
+            n.kind === 'act_npc_chase' ||
+            n.kind === 'act_npc_trade' ||
+            n.kind === 'act_npc_help') &&
+          n.config?.targetObjId === obj.id
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private findDoorTargetForLogic(targetObjId?: string): SceneObject | null {
+    if (targetObjId) {
+      return this.objs.find((x) => x.id === targetObjId) ?? null;
+    }
+    return (
+      this.objs.find((x) => /puerta|door|port[oó]n|reja|compuerta/i.test(x.nombre)) ??
+      this.objs.find((x) => !x.npc?.enabled && !x.resourceNode?.enabled && !x.collectible && !x.isTriggerZone && x.col) ??
+      null
+    );
+  }
+
+  private firePlayLogicEvent(
+    eventKind: LogicNodeKind,
+    ctx?: { objId?: string; objName?: string; itemName?: string; keyName?: string }
+  ): { fired: boolean; acted: boolean; endedFrame: boolean; stateDirty: boolean } {
+    if (!this.playModeState.active || this.logicGraphs.length === 0) {
+      return { fired: false, acted: false, endedFrame: false, stateDirty: false };
+    }
+    let fired = false;
+    let acted = false;
+    let endedFrame = false;
+    let stateDirty = false;
+
+    for (const g of this.logicGraphs) {
+      if (!g.enabled) continue;
+      const nodesById = new Map(g.nodes.map((n) => [n.id, n]));
+      const matchingTriggers = g.nodes.filter((n) => {
+        if (n.kind !== eventKind) return false;
+        if ((this.playLogicCooldowns.get(n.id) ?? 0) > 0) return false;
+        const c = n.config || {};
+        if (
+          (eventKind === 'event_npc_talk' ||
+            eventKind === 'event_enter_zone' ||
+            eventKind === 'event_key_press') &&
+          c.targetObjId
+        ) {
+          return ctx?.objId === c.targetObjId;
+        }
+        if (eventKind === 'event_collect_item' && c.targetName?.trim()) {
+          const needle = c.targetName.trim().toLowerCase();
+          const hay = `${ctx?.itemName || ''} ${ctx?.keyName || ''} ${ctx?.objName || ''}`.toLowerCase();
+          return hay.includes(needle);
+        }
+        return true;
+      });
+      if (!matchingTriggers.length) continue;
+
+      for (const trigger of matchingTriggers) {
+        fired = true;
+        this.playLogicCooldowns.set(trigger.id, 0.25);
+        const visited = new Set<string>();
+        const walk = (node: LogicNodeDef, depth: number) => {
+          if (depth > 36 || visited.has(node.id) || endedFrame) return;
+          visited.add(node.id);
+
+          let outPort: LogicPortId = 'out';
+          if (node.kind.startsWith('cond_')) {
+            outPort = this.evaluateLogicCondition(node) ? 'yes' : 'no';
+          } else if (node.kind.startsWith('act_')) {
+            acted = true;
+            const c = node.config || {};
+            switch (node.kind) {
+              case 'act_open_door':
+              case 'act_close_door': {
+                const target = this.findDoorTargetForLogic(c.targetObjId);
+                if (target) {
+                  const lift = Math.max(0.5, Number(c.value ?? 2.6) || 2.6);
+                  const motion: ObjectMotionConfig = {
+                    mode: 'pingpong',
+                    startMode: 'trigger',
+                    loop: 'once',
+                    durationSec: 0.9,
+                    pauseSec: 0,
+                    delta: { x: 0, y: 0, z: lift },
+                  };
+                  this.playRuntimeMotions.set(target.id, motion);
+                  let st = this.playMotionStates.get(target.id);
+                  if (!st) {
+                    st = createInitialMotionRuntime(motion);
+                    this.playMotionStates.set(target.id, st);
+                  }
+                  if (node.kind === 'act_open_door') {
+                    st.active = true;
+                    st.direction = 1;
+                    st.done = false;
+                  } else {
+                    st.active = true;
+                    st.direction = -1;
+                    st.done = false;
+                  }
+                  playGameChime('door');
+                  this.callbacks.onToast(
+                    'success',
+                    node.kind === 'act_open_door'
+                      ? `🚪 Se abrió "${target.nombre}"`
+                      : `🚪 Se cerró "${target.nombre}"`
+                  );
+                  stateDirty = true;
+                } else {
+                  this.callbacks.onToast(
+                    'warning',
+                    'El bloque «Abrir puerta» no tiene objeto destino.'
+                  );
+                }
+                break;
+              }
+              case 'act_show_obj':
+              case 'act_hide_obj': {
+                const target = c.targetObjId
+                  ? this.objs.find((x) => x.id === c.targetObjId)
+                  : null;
+                if (target) {
+                  if (node.kind === 'act_show_obj') {
+                    this.playHiddenObjIds.delete(target.id);
+                    target.h.visible = true;
+                  } else {
+                    this.playHiddenObjIds.add(target.id);
+                    target.h.visible = false;
+                  }
+                  stateDirty = true;
+                }
+                break;
+              }
+              case 'act_give_quest': {
+                const title = (c.targetName || 'Nueva misión').trim();
+                const existing = (this.playHud.quests || []).find(
+                  (q) => q.title.trim().toLowerCase() === title.toLowerCase()
+                );
+                if (!existing) {
+                  const newQuest: PlayQuestDef = {
+                    id: makeLogicId('q'),
+                    title,
+                    goalKind: c.goalKind || 'keys',
+                    targetName: '',
+                    targetValue: Math.max(1, Math.round(c.value ?? 1)),
+                    rewardScore: 0,
+                    rewardKeyName: '',
+                    visible: true,
+                  };
+                  this.playHud = {
+                    ...this.playHud,
+                    showQuests: true,
+                    quests: [...(this.playHud.quests || []), newQuest],
+                  };
+                } else {
+                  this.playHud = {
+                    ...this.playHud,
+                    showQuests: true,
+                    quests: (this.playHud.quests || []).map((q) =>
+                      q.id === existing.id ? { ...q, visible: true } : q
+                    ),
+                  };
+                }
+                this.playModeState.hudConfig = clonePlayHudConfig(this.playHud);
+                this.playModeState.quests = this.buildPlayQuestViews(false);
+                this.playActiveMessage = {
+                  text: `📜 Misión: ${title}${c.text ? ` — ${c.text}` : ''}`,
+                  tone: 'info',
+                  expiresAt: performance.now() + 4500,
+                };
+                playGameChime('message');
+                this.callbacks.onToast('info', `📜 Misión activada: ${title}`);
+                stateDirty = true;
+                break;
+              }
+              case 'act_show_message': {
+                const text = (c.text || node.label || 'Mensaje').trim();
+                this.playActiveMessage = {
+                  text,
+                  tone: c.tone || 'info',
+                  expiresAt: performance.now() + 4200,
+                };
+                playGameChime('message');
+                stateDirty = true;
+                break;
+              }
+              case 'act_reward': {
+                const pts = Math.round(c.value ?? 0);
+                const coins = Math.round(c.secondaryValue ?? 0);
+                const parts: string[] = [];
+                if (pts !== 0) {
+                  this.playScore += pts;
+                  this.playModeState.score = this.playScore;
+                  this.playModeState.hasScoreTriggers = true;
+                  parts.push(`${pts > 0 ? `+${pts}` : pts} pts`);
+                }
+                if (coins > 0) {
+                  this.playCoinsCollected += coins;
+                  this.playModeState.coinsCollected = this.playCoinsCollected;
+                  parts.push(`+${coins} mon.`);
+                }
+                if (c.giveKeyName?.trim()) {
+                  const kn = c.giveKeyName.trim();
+                  if (!this.playCollectedKeyNames.some((k) => this.normalizeKeyToken(k) === this.normalizeKeyToken(kn))) {
+                    this.playCollectedKeyNames.push(kn);
+                    this.playModeState.collectedKeys = [...this.playCollectedKeyNames];
+                  }
+                  parts.push(`🔑 ${kn}`);
+                }
+                playGameChime('score');
+                if (parts.length > 0) {
+                  this.callbacks.onToast('success', `Recompensa: ${parts.join(' · ')}`);
+                }
+                stateDirty = true;
+                break;
+              }
+              case 'act_set_var': {
+                const vName = (c.targetName || this.playHud.variables[0]?.name || '').trim();
+                if (vName) {
+                  const cur = this.playVariables[vName] ?? 0;
+                  const val = typeof c.value === 'number' && Number.isFinite(c.value) ? c.value : 1;
+                  this.playVariables[vName] = c.op === 'set' ? val : cur + val;
+                  this.playModeState.variables = this.buildPlayVariableViews();
+                  stateDirty = true;
+                }
+                break;
+              }
+              case 'act_play_sound': {
+                const soundMap: Record<
+                  string,
+                  'door' | 'hurt' | 'message' | 'score' | 'teleport' | 'win'
+                > = {
+                  coin: 'score',
+                  key: 'door',
+                  score: 'score',
+                  message: 'message',
+                  hurt: 'hurt',
+                  victory: 'win',
+                };
+                playGameChime(soundMap[c.soundKind || 'score'] ?? 'score');
+                break;
+              }
+              case 'act_view_keyframe': {
+                if (!this.keyframes.length) {
+                  this.callbacks.onToast(
+                    'warning',
+                    'El bloque «Ver keyframe de cámara» necesita al menos un keyframe guardado.'
+                  );
+                  break;
+                }
+                const startId = (c.targetName || '').trim() || undefined;
+                const rawEndId = (c.endKeyframeId || '').trim() || undefined;
+                const endId = rawEndId ?? startId;
+                this.beginPlayIntro({
+                  startId,
+                  endId,
+                  title: (c.text || '').trim() || undefined,
+                  durationSec:
+                    typeof c.value === 'number' && Number.isFinite(c.value) && c.value > 0
+                      ? c.value
+                      : undefined,
+                  isMidGame: true,
+                });
+                stateDirty = true;
+                break;
+              }
+              case 'act_npc_hint': {
+                const targetId = (c.targetObjId || ctx?.objId || '').trim();
+                const npcObj =
+                  (targetId ? this.objs.find((x) => x.id === targetId && x.npc?.enabled) : null) ||
+                  this.objs.find((x) => x.npc?.enabled) ||
+                  null;
+                const hintText = (c.text || 'Buscá la pista cerca de aquí.').trim();
+                if (npcObj) {
+                  this.exitPointerLockSafely();
+                  this.K = {};
+                  this.orbitK = {};
+                  this.lookDrag = null;
+                  this.playNpcLastActionNote = null;
+                  this.playActiveDialogue = {
+                    npcObjId: npcObj.id,
+                    npcName: npcObj.nombre,
+                    role: '💡 Pista',
+                    nodeId: npcObj.npc?.nodes[0]?.id || 'root',
+                    customText: hintText,
+                  };
+                  this.playModeState.activeDialogue = this.buildActiveDialogueView();
+                  this.playLogicOpenedDialogue = true;
+                  playGameChime('message');
+                } else {
+                  this.playActiveMessage = {
+                    text: `💡 ${hintText}`,
+                    tone: 'info',
+                    expiresAt: performance.now() + 4800,
+                  };
+                  playGameChime('message');
+                }
+                stateDirty = true;
+                break;
+              }
+              case 'act_npc_chase': {
+                const targetId = (c.targetObjId || ctx?.objId || '').trim();
+                const npcObj =
+                  (targetId ? this.objs.find((x) => x.id === targetId && x.npc?.enabled) : null) ||
+                  this.objs.find((x) => x.npc?.enabled) ||
+                  null;
+                if (npcObj) {
+                  const mode = c.npcBehavior || 'chase';
+                  const speed = clamp(Number(c.value ?? 2.6) || 2.6, 0.5, 10);
+                  this.playLogicNpcModes.set(npcObj.id, {
+                    mode,
+                    speed,
+                    hurtOnTouch: mode === 'chase' ? c.hurtOnTouch !== false : false,
+                    cooldown: 0,
+                    alertMessage: (c.text || '').trim() || undefined,
+                  });
+                  // Ensure NPC stays decoupled from RTS orders while controlled by logic
+                  const rtsIdx = this.playRtsUnits.findIndex(
+                    (u) => u.isSceneNpc && u.sceneObj?.id === npcObj.id
+                  );
+                  if (rtsIdx >= 0) {
+                    const removed = this.playRtsUnits[rtsIdx];
+                    removed.root.remove(removed.ringMesh);
+                    this.playRtsUnits.splice(rtsIdx, 1);
+                  }
+                  const msg =
+                    (c.text || '').trim() ||
+                    (mode === 'chase'
+                      ? `👁️ ¡${npcObj.nombre} te está persiguiendo!`
+                      : mode === 'follow'
+                      ? `🤝 ${npcObj.nombre} ahora te acompaña.`
+                      : `${npcObj.nombre} se detuvo.`);
+                  this.callbacks.onToast(mode === 'chase' ? 'warning' : 'info', msg);
+                  playGameChime(mode === 'chase' ? 'hurt' : 'message');
+                  stateDirty = true;
+                }
+                break;
+              }
+              case 'act_npc_trade': {
+                const targetId = (c.targetObjId || ctx?.objId || '').trim();
+                const npcObj =
+                  (targetId ? this.objs.find((x) => x.id === targetId && x.npc?.enabled) : null) ||
+                  this.objs.find((x) => x.npc?.enabled) ||
+                  null;
+                if (npcObj?.npc) {
+                  if (!this.playLogicOrigNpcTriggers.has(npcObj.id)) {
+                    this.playLogicOrigNpcTriggers.set(
+                      npcObj.id,
+                      npcObj.npc.triggers
+                        ? npcObj.npc.triggers.map((t) => ({ ...t }))
+                        : undefined
+                    );
+                  }
+                  const trgId = `logic_trade_${node.id}`;
+                  const payKind: NpcPaymentKind = c.paymentKind || 'coins';
+                  const dynTrade: NpcTriggerRule = {
+                    id: trgId,
+                    enabled: true,
+                    kind: 'info_trade',
+                    tradeLabel: node.label || 'Intercambio',
+                    paymentKind: payKind,
+                    priceAmount: Math.max(1, Math.round(c.value ?? 3)),
+                    requiredItemName: payKind === 'item' ? (c.targetName || 'Objeto').trim() : undefined,
+                    priceVarName: payKind === 'var' ? (c.targetName || '').trim() : undefined,
+                    consumeItem: true,
+                    offerText:
+                      (c.text || '').trim() || 'Te propongo un intercambio.',
+                    infoText:
+                      (c.text || '').trim() || '¡Gracias por el intercambio!',
+                    rewardScore: Math.round(c.secondaryValue ?? 0),
+                    rewardKeyName: (c.giveKeyName || '').trim() || undefined,
+                    rememberUnlocked: true,
+                  };
+                  const existing = (npcObj.npc.triggers || []).filter((t) => t.id !== trgId);
+                  npcObj.npc.triggers = [...existing, dynTrade];
+                  this.exitPointerLockSafely();
+                  this.K = {};
+                  this.orbitK = {};
+                  this.lookDrag = null;
+                  this.playNpcLastActionNote = null;
+                  this.playActiveDialogue = {
+                    npcObjId: npcObj.id,
+                    npcName: npcObj.nombre,
+                    role: '🤝 Intercambio',
+                    nodeId: npcObj.npc.nodes[0]?.id || 'root',
+                    customText:
+                      (c.text || '').trim() || 'Tengo un intercambio para vos.',
+                  };
+                  this.playModeState.activeDialogue = this.buildActiveDialogueView();
+                  this.playLogicOpenedDialogue = true;
+                  playGameChime('message');
+                  stateDirty = true;
+                }
+                break;
+              }
+              case 'act_npc_help': {
+                const targetId = (c.targetObjId || ctx?.objId || '').trim();
+                const npcObj =
+                  (targetId ? this.objs.find((x) => x.id === targetId && x.npc?.enabled) : null) ||
+                  this.objs.find((x) => x.npc?.enabled) ||
+                  null;
+                const heal = Math.max(0, Math.round(c.value ?? 1));
+                if (heal > 0) {
+                  this.playModeState.lives = Math.min(
+                    this.playModeState.maxLives,
+                    this.playModeState.lives + heal
+                  );
+                }
+                if (npcObj && c.npcBehavior === 'follow') {
+                  this.playLogicNpcModes.set(npcObj.id, {
+                    mode: 'follow',
+                    speed: 2.6,
+                    hurtOnTouch: false,
+                    cooldown: 0,
+                  });
+                }
+                const helpText =
+                  (c.text || '').trim() ||
+                  (heal > 0
+                    ? `¡Te ayudé y recuperaste +${heal} vida${heal === 1 ? '' : 's'}!`
+                    : '¡Estoy para ayudarte!');
+                if (npcObj) {
+                  this.exitPointerLockSafely();
+                  this.K = {};
+                  this.orbitK = {};
+                  this.lookDrag = null;
+                  this.playNpcLastActionNote =
+                    heal > 0
+                      ? { text: `❤️ +${heal} vida${heal === 1 ? '' : 's'}`, tone: 'success' }
+                      : null;
+                  this.playActiveDialogue = {
+                    npcObjId: npcObj.id,
+                    npcName: npcObj.nombre,
+                    role: '❤️ Ayuda',
+                    nodeId: npcObj.npc?.nodes[0]?.id || 'root',
+                    customText: helpText,
+                  };
+                  this.playModeState.activeDialogue = this.buildActiveDialogueView();
+                  this.playLogicOpenedDialogue = true;
+                } else {
+                  this.playActiveMessage = {
+                    text: `❤️ ${helpText}`,
+                    tone: 'success',
+                    expiresAt: performance.now() + 4500,
+                  };
+                }
+                playGameChime('score');
+                stateDirty = true;
+                break;
+              }
+              case 'act_finish_level': {
+                if (c.text?.trim()) {
+                  this.callbacks.onToast('success', c.text.trim());
+                }
+                this.triggerPlayVictory();
+                endedFrame = true;
+                stateDirty = true;
+                break;
+              }
+              default:
+                break;
+            }
+          }
+
+          if (endedFrame) return;
+          const nextEdges = g.edges.filter(
+            (e) => e.fromNodeId === node.id && e.fromPort === outPort
+          );
+          for (const edge of nextEdges) {
+            const target = nodesById.get(edge.toNodeId);
+            if (target) walk(target, depth + 1);
+          }
+        };
+
+        walk(trigger, 0);
+      }
+    }
+
+    if (stateDirty) {
+      this.playModeState.quests = this.buildPlayQuestViews(true);
+      this.emitPlayTelemetry(true, 0);
+    }
+    return { fired, acted, endedFrame, stateDirty };
+  }
+
   private emitState(): void {
     this.refreshGizmo();
+    this.refreshTriggerLinks();
     this.callbacks.onStateChange(this.getSnapshot());
   }
 }

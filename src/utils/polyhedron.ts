@@ -481,7 +481,7 @@ export function polyhedronFromObj(
     }
   }
 
-  if (rawVerts.length < 4) return null;
+  if (rawVerts.length < 3) return null;
 
   let minX = Infinity;
   let maxX = -Infinity;
@@ -559,7 +559,7 @@ export function polyhedronFromObj(
     }
   }
 
-  if (faces.length < 4) return null;
+  if (faces.length < 1 || verts.length < 3) return null;
   const poly: PolyhedronData = { verts, faces };
   return hasGroupedFaces ? poly : mergeCoplanarFacePolygons(poly);
 }
@@ -619,9 +619,16 @@ export function triangulatePolyFace(
   ]);
 }
 
-export function ensurePlanarFaces(poly: PolyhedronData): PolyhedronData {
+export function ensurePlanarFacesWithFaceIndex(
+  poly: PolyhedronData,
+  trackedFaceIdx: number
+): { poly: PolyhedronData; faceIdx: number } {
   const outFaces: PolyFace[] = [];
+  let mappedFaceIdx = 0;
   for (let fi = 0; fi < poly.faces.length; fi++) {
+    if (fi === trackedFaceIdx) {
+      mappedFaceIdx = outFaces.length;
+    }
     const f = poly.faces[fi];
     if (f.indices.length <= 3) {
       outFaces.push(f);
@@ -646,7 +653,14 @@ export function ensurePlanarFaces(poly: PolyhedronData): PolyhedronData {
       }
     }
   }
-  return { verts: poly.verts, faces: outFaces };
+  return {
+    poly: { verts: poly.verts, faces: outFaces },
+    faceIdx: outFaces.length > 0 ? Math.min(mappedFaceIdx, outFaces.length - 1) : 0,
+  };
+}
+
+export function ensurePlanarFaces(poly: PolyhedronData): PolyhedronData {
+  return ensurePlanarFacesWithFaceIndex(poly, 0).poly;
 }
 
 export function polyhedronToObjAndBounds(polyInput: PolyhedronData): {
@@ -2113,4 +2127,721 @@ export function clonePolyhedron(poly: PolyhedronData): PolyhedronData {
     faces: poly.faces.map((f) => ({ indices: [...f.indices], label: f.label })),
   };
 }
+
+export function deletePolyhedronFaces(
+  polyInput: PolyhedronData,
+  faceIndicesInput: Iterable<number>
+): { poly: PolyhedronData | null; deletedCount: number; reason?: string } {
+  const toDelete = new Set<number>();
+  for (const fi of faceIndicesInput) {
+    if (Number.isInteger(fi) && fi >= 0 && fi < polyInput.faces.length) {
+      toDelete.add(fi);
+    }
+  }
+  if (toDelete.size === 0) {
+    return {
+      poly: null,
+      deletedCount: 0,
+      reason: 'Seleccioná al menos una cara para borrar.',
+    };
+  }
+
+  const remainingFaces = polyInput.faces
+    .filter((_, fi) => !toDelete.has(fi))
+    .map((f) => ({ indices: [...f.indices], label: f.label }));
+
+  if (remainingFaces.length < 1) {
+    return {
+      poly: null,
+      deletedCount: 0,
+      reason: 'Tiene que quedar al menos 1 cara en la figura.',
+    };
+  }
+
+  const cleaned = cleanPolyhedron({
+    verts: polyInput.verts.map((v) => [...v] as Vec3Tuple),
+    faces: remainingFaces,
+  });
+
+  if (cleaned.faces.length < 1 || cleaned.verts.length < 3) {
+    return {
+      poly: null,
+      deletedCount: 0,
+      reason: 'Tiene que quedar al menos 1 cara válida en la figura.',
+    };
+  }
+
+  return { poly: cleaned, deletedCount: toDelete.size };
+}
+
+export function findOpenBoundaryEdgeKeys(poly: PolyhedronData): string[] {
+  const halfSet = new Set<string>();
+  const allEdges: [number, number][] = [];
+  for (const f of poly.faces) {
+    const k = f.indices.length;
+    for (let i = 0; i < k; i++) {
+      const u = f.indices[i];
+      const v = f.indices[(i + 1) % k];
+      if (u === v) continue;
+      halfSet.add(`${u}_${v}`);
+      allEdges.push([u, v]);
+    }
+  }
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const [u, v] of allEdges) {
+    if (!halfSet.has(`${v}_${u}`)) {
+      const k = canonicalEdgeKey(u, v);
+      if (!seen.has(k)) {
+        seen.add(k);
+        keys.push(k);
+      }
+    }
+  }
+  return keys;
+}
+
+export function findOpenBoundaryLoops(poly: PolyhedronData): number[][] {
+  const halfSet = new Set<string>();
+  const allHalfs: [number, number][] = [];
+  for (const f of poly.faces) {
+    const k = f.indices.length;
+    for (let i = 0; i < k; i++) {
+      const u = f.indices[i];
+      const v = f.indices[(i + 1) % k];
+      if (u === v) continue;
+      halfSet.add(`${u}_${v}`);
+      allHalfs.push([u, v]);
+    }
+  }
+
+  const nextMap = new Map<number, number[]>();
+  const reversedEdges: [number, number][] = [];
+  for (const [u, v] of allHalfs) {
+    if (!halfSet.has(`${v}_${u}`)) {
+      reversedEdges.push([v, u]);
+      const list = nextMap.get(v) || [];
+      list.push(u);
+      nextMap.set(v, list);
+    }
+  }
+  if (reversedEdges.length < 3) return [];
+
+  const loops: number[][] = [];
+  const used = new Set<string>();
+
+  for (const [startU, startV] of reversedEdges) {
+    if (used.has(`${startU}_${startV}`)) continue;
+    const loop: number[] = [startU];
+    used.add(`${startU}_${startV}`);
+    let prev = startU;
+    let cur = startV;
+    let guard = 0;
+
+    while (cur !== startU && guard < 10000) {
+      loop.push(cur);
+      const candidates = (nextMap.get(cur) || []).filter(
+        (nxt) => !used.has(`${cur}_${nxt}`)
+      );
+      if (!candidates.length) break;
+      let chosen = candidates[0];
+      if (candidates.length > 1) {
+        // Prefer returning to startU if available to close smaller loop first, else sharpest angle turn
+        if (candidates.includes(startU) && loop.length >= 3) {
+          chosen = startU;
+        } else {
+          const pPrev = poly.verts[prev];
+          const pCur = poly.verts[cur];
+          const vIn = new THREE.Vector3(
+            pPrev[0] - pCur[0],
+            pPrev[1] - pCur[1],
+            pPrev[2] - pCur[2]
+          ).normalize();
+          let bestDot = -Infinity;
+          for (const nxt of candidates) {
+            const pN = poly.verts[nxt];
+            const vOut = new THREE.Vector3(
+              pN[0] - pCur[0],
+              pN[1] - pCur[1],
+              pN[2] - pCur[2]
+            ).normalize();
+            const d = vIn.dot(vOut);
+            if (d > bestDot) {
+              bestDot = d;
+              chosen = nxt;
+            }
+          }
+        }
+      }
+      used.add(`${cur}_${chosen}`);
+      prev = cur;
+      cur = chosen;
+      guard++;
+    }
+    if (cur === startU && loop.length >= 3) {
+      loops.push(loop);
+    }
+  }
+
+  return loops;
+}
+
+function sameVertexSet(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  if (setA.size !== b.length) return false;
+  return b.every((v) => setA.has(v));
+}
+
+function orientNewFaceIndices(poly: PolyhedronData, orderedInput: number[]): number[] {
+  const ordered = [...orderedInput];
+  const halfSet = new Set<string>();
+  for (const f of poly.faces) {
+    const k = f.indices.length;
+    for (let i = 0; i < k; i++) {
+      halfSet.add(`${f.indices[i]}_${f.indices[(i + 1) % k]}`);
+    }
+  }
+
+  let forwardVotes = 0;
+  let reverseVotes = 0;
+  for (let i = 0; i < ordered.length; i++) {
+    const a = ordered[i];
+    const b = ordered[(i + 1) % ordered.length];
+    if (halfSet.has(`${b}_${a}`)) forwardVotes++;
+    if (halfSet.has(`${a}_${b}`)) reverseVotes++;
+  }
+
+  if (reverseVotes > forwardVotes) {
+    return [ordered[0], ...ordered.slice(1).reverse()];
+  }
+  if (forwardVotes > reverseVotes) {
+    return ordered;
+  }
+
+  // Fallback: point normal outward away from mesh centroid
+  const used = new Set<number>();
+  poly.faces.forEach((f) => f.indices.forEach((vi) => used.add(vi)));
+  const meshCenter = new THREE.Vector3();
+  let count = 0;
+  used.forEach((vi) => {
+    const p = poly.verts[vi];
+    if (!p) return;
+    meshCenter.x += p[0];
+    meshCenter.y += p[1];
+    meshCenter.z += p[2];
+    count++;
+  });
+  if (count > 0) meshCenter.divideScalar(count);
+
+  const faceCenter = new THREE.Vector3();
+  for (const vi of ordered) {
+    const p = poly.verts[vi];
+    faceCenter.x += p[0];
+    faceCenter.y += p[1];
+    faceCenter.z += p[2];
+  }
+  faceCenter.divideScalar(ordered.length);
+
+  const normal = computeFaceNormal(poly.verts, ordered);
+  if (faceCenter.sub(meshCenter).dot(normal) < 0) {
+    return [ordered[0], ...ordered.slice(1).reverse()];
+  }
+  return ordered;
+}
+
+export function createFaceFromVertices(
+  polyInput: PolyhedronData,
+  vertIdsInput: number[]
+): { poly: PolyhedronData | null; newFaceIdx: number; reason?: string } {
+  const vertIds = Array.from(new Set(vertIdsInput)).filter(
+    (vi) => Number.isInteger(vi) && vi >= 0 && vi < polyInput.verts.length
+  );
+  if (vertIds.length < 3) {
+    return {
+      poly: null,
+      newFaceIdx: -1,
+      reason: 'Seleccioná al menos 3 vértices para crear una cara.',
+    };
+  }
+
+  for (const f of polyInput.faces) {
+    if (sameVertexSet(f.indices, vertIds)) {
+      return {
+        poly: null,
+        newFaceIdx: -1,
+        reason: 'Ya existe una cara formada por esos mismos vértices.',
+      };
+    }
+  }
+
+  // 1. Exact match against an open boundary loop gives the exact outward winding
+  const openLoops = findOpenBoundaryLoops(polyInput);
+  const matchingLoop = openLoops.find((lp) => sameVertexSet(lp, vertIds));
+  if (matchingLoop) {
+    const faces = [
+      ...polyInput.faces.map((f) => ({ indices: [...f.indices], label: f.label })),
+      { indices: matchingLoop, label: 'Cara nueva' },
+    ];
+    return {
+      poly: { verts: polyInput.verts.map((v) => [...v] as Vec3Tuple), faces },
+      newFaceIdx: faces.length - 1,
+    };
+  }
+
+  // 2. General case: fit best plane across selected vertices and order cyclically
+  const pts = vertIds.map((vi) => {
+    const p = polyInput.verts[vi];
+    return new THREE.Vector3(p[0], p[1], p[2]);
+  });
+  const centroid = new THREE.Vector3();
+  pts.forEach((p) => centroid.add(p));
+  centroid.divideScalar(pts.length);
+
+  const ab = new THREE.Vector3();
+  const ac = new THREE.Vector3();
+  const cr = new THREE.Vector3();
+  let bestNormal = new THREE.Vector3();
+  let bestAreaSq = 0;
+
+  for (let i = 0; i < pts.length; i++) {
+    for (let j = i + 1; j < pts.length; j++) {
+      ab.subVectors(pts[j], pts[i]);
+      if (ab.lengthSq() < 1e-12) continue;
+      for (let k = j + 1; k < pts.length; k++) {
+        ac.subVectors(pts[k], pts[i]);
+        cr.crossVectors(ab, ac);
+        const lenSq = cr.lengthSq();
+        if (lenSq > bestAreaSq) {
+          bestAreaSq = lenSq;
+          bestNormal.copy(cr);
+        }
+      }
+    }
+  }
+
+  if (bestAreaSq < 1e-12) {
+    return {
+      poly: null,
+      newFaceIdx: -1,
+      reason: 'Los vértices seleccionados están alineados y no forman una cara.',
+    };
+  }
+  bestNormal.normalize();
+
+  const ref =
+    Math.abs(bestNormal.y) < 0.9
+      ? new THREE.Vector3(0, 1, 0)
+      : new THREE.Vector3(1, 0, 0);
+  const uAx = new THREE.Vector3().crossVectors(ref, bestNormal).normalize();
+  const vAx = new THREE.Vector3().crossVectors(bestNormal, uAx).normalize();
+
+  const ordered = vertIds
+    .map((vi, idx) => {
+      const rel = pts[idx].clone().sub(centroid);
+      const ang = Math.atan2(rel.dot(vAx), rel.dot(uAx));
+      return { vi, ang };
+    })
+    .sort((a, b) => a.ang - b.ang)
+    .map((item) => item.vi);
+
+  const oriented = orientNewFaceIndices(polyInput, ordered);
+  const faces = [
+    ...polyInput.faces.map((f) => ({ indices: [...f.indices], label: f.label })),
+    { indices: oriented, label: 'Cara nueva' },
+  ];
+
+  return {
+    poly: { verts: polyInput.verts.map((v) => [...v] as Vec3Tuple), faces },
+    newFaceIdx: faces.length - 1,
+  };
+}
+
+export function createFaceFromEdges(
+  polyInput: PolyhedronData,
+  edgeKeys: string[]
+): { poly: PolyhedronData | null; newFaceIdx: number; reason?: string } {
+  const pairs: [number, number][] = [];
+  const adj = new Map<number, number[]>();
+  const vertSet = new Set<number>();
+
+  for (const key of edgeKeys) {
+    const pair = parseEdgeKey(key);
+    if (!pair) continue;
+    const [u, v] = pair;
+    if (
+      u < 0 ||
+      v < 0 ||
+      u >= polyInput.verts.length ||
+      v >= polyInput.verts.length
+    ) {
+      continue;
+    }
+    pairs.push([u, v]);
+    vertSet.add(u);
+    vertSet.add(v);
+    const lu = adj.get(u) || [];
+    if (!lu.includes(v)) lu.push(v);
+    adj.set(u, lu);
+    const lv = adj.get(v) || [];
+    if (!lv.includes(u)) lv.push(u);
+    adj.set(v, lv);
+  }
+
+  if (vertSet.size < 3) {
+    return {
+      poly: null,
+      newFaceIdx: -1,
+      reason: 'Seleccioná al menos 2 aristas (o 3 vértices) para crear una cara.',
+    };
+  }
+
+  // Try walking a single topological chain or cycle first
+  const degrees = [...vertSet].map((vi) => ({
+    vi,
+    deg: (adj.get(vi) || []).length,
+  }));
+  const allDegLe2 = degrees.every((d) => d.deg >= 1 && d.deg <= 2);
+  const endpoints = degrees.filter((d) => d.deg === 1).map((d) => d.vi);
+
+  if (allDegLe2 && (endpoints.length === 0 || endpoints.length === 2)) {
+    const start = endpoints.length === 2 ? endpoints[0] : degrees[0].vi;
+    const ordered: number[] = [];
+    const seen = new Set<number>();
+    let prev = -1;
+    let cur: number | undefined = start;
+    while (cur !== undefined && !seen.has(cur)) {
+      seen.add(cur);
+      ordered.push(cur);
+      const nbs: number[] = (adj.get(cur) || []).filter(
+        (nb: number) => nb !== prev && !seen.has(nb)
+      );
+      prev = cur;
+      cur = nbs[0];
+    }
+    if (ordered.length === vertSet.size && ordered.length >= 3) {
+      for (const f of polyInput.faces) {
+        if (sameVertexSet(f.indices, ordered)) {
+          return {
+            poly: null,
+            newFaceIdx: -1,
+            reason: 'Ya existe una cara formada por esas aristas.',
+          };
+        }
+      }
+      const oriented = orientNewFaceIndices(polyInput, ordered);
+      const faces = [
+        ...polyInput.faces.map((f) => ({ indices: [...f.indices], label: f.label })),
+        { indices: oriented, label: 'Cara nueva' },
+      ];
+      return {
+        poly: { verts: polyInput.verts.map((v) => [...v] as Vec3Tuple), faces },
+        newFaceIdx: faces.length - 1,
+      };
+    }
+  }
+
+  return createFaceFromVertices(polyInput, [...vertSet]);
+}
+
+export function fillPolyhedronHoles(
+  polyInput: PolyhedronData,
+  preferredVerts?: Iterable<number>
+): { poly: PolyhedronData | null; addedCount: number; reason?: string } {
+  const loops = findOpenBoundaryLoops(polyInput);
+  if (!loops.length) {
+    return {
+      poly: null,
+      addedCount: 0,
+      reason: 'La figura no tiene huecos abiertos para cerrar.',
+    };
+  }
+
+  const prefSet = new Set(preferredVerts || []);
+  let targetLoops = loops;
+  if (prefSet.size > 0) {
+    const filtered = loops.filter(
+      (lp) => lp.filter((vi) => prefSet.has(vi)).length >= Math.min(2, prefSet.size)
+    );
+    if (filtered.length > 0) targetLoops = filtered;
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const [x, y, z] of polyInput.verts) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const diag = Math.max(Math.hypot(maxX - minX, maxY - minY, maxZ - minZ), 1e-3);
+  const eps = Math.max(1e-3, diag * 2e-3);
+
+  const nextFaces = polyInput.faces.map((f) => ({
+    indices: [...f.indices],
+    label: f.label,
+  }));
+  let addedCount = 0;
+
+  for (const loop of targetLoops) {
+    if (loop.length === 3) {
+      nextFaces.push({ indices: loop, label: 'Cara cerrada' });
+      addedCount++;
+      continue;
+    }
+    const n = computeFaceNormal(polyInput.verts, loop);
+    const p0 = polyInput.verts[loop[0]];
+    let maxDev = 0;
+    for (let i = 1; i < loop.length; i++) {
+      const p = polyInput.verts[loop[i]];
+      const dev = Math.abs(
+        (p[0] - p0[0]) * n.x + (p[1] - p0[1]) * n.y + (p[2] - p0[2]) * n.z
+      );
+      if (dev > maxDev) maxDev = dev;
+    }
+    if (maxDev <= eps) {
+      nextFaces.push({ indices: loop, label: 'Cara cerrada' });
+      addedCount++;
+    } else {
+      const tris = triangulatePolyFace(
+        { verts: polyInput.verts, faces: [{ indices: loop, label: 'Cara cerrada' }] },
+        0
+      );
+      if (tris.length > 0) {
+        tris.forEach((tri) => {
+          nextFaces.push({ indices: [...tri], label: 'Cara cerrada' });
+          addedCount++;
+        });
+      } else {
+        nextFaces.push({ indices: loop, label: 'Cara cerrada' });
+        addedCount++;
+      }
+    }
+  }
+
+  return {
+    poly: {
+      verts: polyInput.verts.map((v) => [...v] as Vec3Tuple),
+      faces: nextFaces,
+    },
+    addedCount,
+  };
+}
+
+export function splitPolyEdgeAtT(
+  polyInput: PolyhedronData,
+  u: number,
+  v: number,
+  tInput: number
+): { poly: PolyhedronData; vertIdx: number } {
+  const t = Math.max(0, Math.min(1, tInput));
+  if (t <= 0.06) return { poly: polyInput, vertIdx: u };
+  if (t >= 0.94) return { poly: polyInput, vertIdx: v };
+
+  const verts = polyInput.verts.map((p) => [...p] as Vec3Tuple);
+  const faces = polyInput.faces.map((f) => ({ indices: [...f.indices], label: f.label }));
+  const pA = verts[u];
+  const pB = verts[v];
+  if (!pA || !pB) return { poly: polyInput, vertIdx: u };
+
+  const newIdx = verts.length;
+  verts.push([
+    +(pA[0] + (pB[0] - pA[0]) * t).toFixed(6),
+    +(pA[1] + (pB[1] - pA[1]) * t).toFixed(6),
+    +(pA[2] + (pB[2] - pA[2]) * t).toFixed(6),
+  ]);
+
+  faces.forEach((f) => {
+    const m = f.indices.length;
+    for (let i = 0; i < m; i++) {
+      const a = f.indices[i];
+      const b = f.indices[(i + 1) % m];
+      if ((a === u && b === v) || (a === v && b === u)) {
+        f.indices.splice(i + 1, 0, newIdx);
+        break;
+      }
+    }
+  });
+
+  return { poly: { verts, faces }, vertIdx: newIdx };
+}
+
+function edgeExistsInPoly(poly: PolyhedronData, vA: number, vB: number): boolean {
+  for (const f of poly.faces) {
+    const k = f.indices.length;
+    for (let i = 0; i < k; i++) {
+      const u = f.indices[i];
+      const v = f.indices[(i + 1) % k];
+      if ((u === vA && v === vB) || (u === vB && v === vA)) return true;
+    }
+  }
+  return false;
+}
+
+export function canConnectVerticesWithEdge(
+  poly: PolyhedronData,
+  vA: number,
+  vB: number
+): boolean {
+  if (
+    vA === vB ||
+    vA < 0 ||
+    vB < 0 ||
+    vA >= poly.verts.length ||
+    vB >= poly.verts.length
+  ) {
+    return false;
+  }
+  if (edgeExistsInPoly(poly, vA, vB)) return false;
+
+  for (const f of poly.faces) {
+    if (f.indices.length >= 4 && f.indices.includes(vA) && f.indices.includes(vB)) {
+      return true;
+    }
+  }
+  const openLoops = findOpenBoundaryLoops(poly);
+  for (const lp of openLoops) {
+    if (lp.length >= 4 && lp.includes(vA) && lp.includes(vB)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function connectVerticesWithEdge(
+  polyInput: PolyhedronData,
+  vA: number,
+  vB: number
+): {
+  poly: PolyhedronData | null;
+  edgeKey?: string;
+  splitFace?: boolean;
+  filledPartialHole?: boolean;
+  reason?: string;
+} {
+  if (vA === vB || vA < 0 || vB < 0 || vA >= polyInput.verts.length || vB >= polyInput.verts.length) {
+    return { poly: null, reason: 'Seleccioná dos vértices distintos.' };
+  }
+  if (edgeExistsInPoly(polyInput, vA, vB)) {
+    return { poly: null, reason: 'Ya existe una arista directa entre esos dos vértices.' };
+  }
+
+  // 1. Both vertices belong to an existing face (>= 4 verts): split that face across vA - vB
+  for (let fi = 0; fi < polyInput.faces.length; fi++) {
+    const f = polyInput.faces[fi];
+    const k = f.indices.length;
+    if (k < 4) continue;
+    const pA = f.indices.indexOf(vA);
+    const pB = f.indices.indexOf(vB);
+    if (pA < 0 || pB < 0) continue;
+
+    const loop1: number[] = [];
+    for (let idx = pA; ; idx = (idx + 1) % k) {
+      loop1.push(f.indices[idx]);
+      if (idx === pB) break;
+    }
+    const loop2: number[] = [];
+    for (let idx = pB; ; idx = (idx + 1) % k) {
+      loop2.push(f.indices[idx]);
+      if (idx === pA) break;
+    }
+
+    if (loop1.length >= 3 && loop2.length >= 3) {
+      const nextFaces = polyInput.faces.map((face) => ({
+        indices: [...face.indices],
+        label: face.label,
+      }));
+      const baseLbl = f.label || `Cara ${fi + 1}`;
+      nextFaces.splice(
+        fi,
+        1,
+        { indices: loop1, label: `${baseLbl}·A` },
+        { indices: loop2, label: `${baseLbl}·B` }
+      );
+      return {
+        poly: {
+          verts: polyInput.verts.map((v) => [...v] as Vec3Tuple),
+          faces: nextFaces,
+        },
+        edgeKey: canonicalEdgeKey(vA, vB),
+        splitFace: true,
+      };
+    }
+  }
+
+  // 2. Both vertices lie on the same open boundary loop (>= 4 verts): draw edge by completing the smaller half-face
+  const openLoops = findOpenBoundaryLoops(polyInput);
+  for (const lp of openLoops) {
+    const k = lp.length;
+    if (k < 4) continue;
+    const pA = lp.indexOf(vA);
+    const pB = lp.indexOf(vB);
+    if (pA < 0 || pB < 0) continue;
+
+    const half1: number[] = [];
+    for (let idx = pA; ; idx = (idx + 1) % k) {
+      half1.push(lp[idx]);
+      if (idx === pB) break;
+    }
+    const half2: number[] = [];
+    for (let idx = pB; ; idx = (idx + 1) % k) {
+      half2.push(lp[idx]);
+      if (idx === pA) break;
+    }
+
+    if (half1.length >= 3 && half2.length >= 3) {
+      const planarityErr = (indices: number[]) => {
+        if (indices.length <= 3) return 0;
+        const n = computeFaceNormal(polyInput.verts, indices);
+        const p0 = polyInput.verts[indices[0]];
+        let maxD = 0;
+        for (let i = 1; i < indices.length; i++) {
+          const p = polyInput.verts[indices[i]];
+          const d = Math.abs(
+            (p[0] - p0[0]) * n.x + (p[1] - p0[1]) * n.y + (p[2] - p0[2]) * n.z
+          );
+          if (d > maxD) maxD = d;
+        }
+        return maxD;
+      };
+      const chosen =
+        half1.length < half2.length
+          ? half1
+          : half2.length < half1.length
+          ? half2
+          : planarityErr(half1) <= planarityErr(half2)
+          ? half1
+          : half2;
+
+      const nextFaces = [
+        ...polyInput.faces.map((face) => ({
+          indices: [...face.indices],
+          label: face.label,
+        })),
+        { indices: chosen, label: 'Cara nueva' },
+      ];
+      return {
+        poly: {
+          verts: polyInput.verts.map((v) => [...v] as Vec3Tuple),
+          faces: nextFaces,
+        },
+        edgeKey: canonicalEdgeKey(vA, vB),
+        filledPartialHole: true,
+      };
+    }
+  }
+
+  return {
+    poly: null,
+    reason:
+      'Para trazar una arista, los dos vértices tienen que pertenecer a una misma cara o al borde de un mismo hueco.',
+  };
+}
+
 

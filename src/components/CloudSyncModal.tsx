@@ -55,11 +55,13 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   const onToastRef = React.useRef(onToast);
   onToastRef.current = onToast;
 
+  const userUid = user?.uid ?? null;
+
   const refreshList = useCallback(async () => {
-    if (!user) return;
+    if (!userUid) return;
     setLoading(true);
     try {
-      const items = await listCloudScenes(user.uid);
+      const items = await listCloudScenes(userUid);
       setScenes(items);
     } catch (err) {
       console.error(err);
@@ -67,11 +69,11 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [userUid]);
 
   useEffect(() => {
-    if (user) refreshList();
-  }, [user, refreshList]);
+    if (userUid) refreshList();
+  }, [userUid, refreshList]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

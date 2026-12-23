@@ -119,7 +119,7 @@ export const StickyNotesOverlay: React.FC<StickyNotesOverlayProps> = ({
 
   return (
     <>
-      {noteMode && cameraMode === 'o' && (
+      {noteMode && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 px-3.5 py-2 rounded-lg border border-amber-400/70 bg-white/95 dark:bg-zinc-900/95 text-zinc-900 dark:text-zinc-100 shadow-lg text-xs pointer-events-auto">
           <StickyNote className="w-4 h-4 text-amber-500 shrink-0" />
           <span>

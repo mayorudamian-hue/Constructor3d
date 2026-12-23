@@ -2,8 +2,10 @@ import { DEFAULT_SHORTCUTS } from '../constants/shortcuts';
 import type {
   DefaultMeasureUnit,
   MeasureUnit,
+  PlaySoundSettings,
   SerializedScene,
   ShortcutMap,
+  SoundAmbiencePreset,
   ThemeMode,
   TransformGizmoMode,
 } from '../types/scene';
@@ -28,7 +30,7 @@ function validarSingleScene(j: unknown): j is SerializedScene {
         typeof dim[k] === 'number' &&
         Number.isFinite(dim[k]) &&
         (dim[k] as number) >= 0.1 &&
-        (dim[k] as number) <= 100
+        (dim[k] as number) <= 1000
     )
   ) {
     return false;
@@ -92,6 +94,137 @@ function validarSingleScene(j: unknown): j is SerializedScene {
   if (obj.showSunGuide !== undefined && typeof obj.showSunGuide !== 'boolean') {
     return false;
   }
+  if (obj.environment !== undefined) {
+    if (!obj.environment || typeof obj.environment !== 'object') {
+      return false;
+    }
+    const env = obj.environment as Record<string, unknown>;
+    if (
+      env.preset !== undefined &&
+      !['dia', 'atardecer', 'amanecer', 'nublado', 'noche', 'estudio'].includes(
+        String(env.preset)
+      )
+    ) {
+      return false;
+    }
+    if (env.skyEnabled !== undefined && typeof env.skyEnabled !== 'boolean') {
+      return false;
+    }
+    if (env.fogEnabled !== undefined && typeof env.fogEnabled !== 'boolean') {
+      return false;
+    }
+  }
+  if (obj.playSpawn !== undefined && obj.playSpawn !== null) {
+    if (!vec(obj.playSpawn)) return false;
+    const ps = obj.playSpawn as Record<string, unknown>;
+    if (
+      ps.yaw !== undefined &&
+      (typeof ps.yaw !== 'number' || !Number.isFinite(ps.yaw))
+    ) {
+      return false;
+    }
+  }
+  if (obj.playGoal !== undefined && obj.playGoal !== null) {
+    if (!vec(obj.playGoal)) return false;
+    const pg = obj.playGoal as Record<string, unknown>;
+    if (
+      pg.yaw !== undefined &&
+      (typeof pg.yaw !== 'number' || !Number.isFinite(pg.yaw))
+    ) {
+      return false;
+    }
+  }
+  if (obj.playMaxLives !== undefined) {
+    if (
+      typeof obj.playMaxLives !== 'number' ||
+      !Number.isInteger(obj.playMaxLives) ||
+      obj.playMaxLives < 1 ||
+      obj.playMaxLives > 5
+    ) {
+      return false;
+    }
+  }
+  if (obj.playAvatar !== undefined) {
+    if (!obj.playAvatar || typeof obj.playAvatar !== 'object') return false;
+    const pa = obj.playAvatar as Record<string, unknown>;
+    const validPresets = ['explorer', 'robot', 'knight', 'astronaut', 'casual', 'custom'];
+    if (typeof pa.preset !== 'string' || !validPresets.includes(pa.preset)) {
+      return false;
+    }
+    if (
+      typeof pa.primaryColor !== 'string' ||
+      pa.primaryColor.length > 32 ||
+      typeof pa.secondaryColor !== 'string' ||
+      pa.secondaryColor.length > 32
+    ) {
+      return false;
+    }
+    if (
+      pa.customMeshId !== undefined &&
+      pa.customMeshId !== null &&
+      (typeof pa.customMeshId !== 'string' || pa.customMeshId.length > 64)
+    ) {
+      return false;
+    }
+    if (
+      pa.customName !== undefined &&
+      pa.customName !== null &&
+      (typeof pa.customName !== 'string' || pa.customName.length > 128)
+    ) {
+      return false;
+    }
+    if (
+      pa.customYawDeg !== undefined &&
+      pa.customYawDeg !== 0 &&
+      pa.customYawDeg !== 90 &&
+      pa.customYawDeg !== 180 &&
+      pa.customYawDeg !== 270
+    ) {
+      return false;
+    }
+    if (
+      pa.customAnim !== undefined &&
+      pa.customAnim !== 'walk' &&
+      pa.customAnim !== 'bob'
+    ) {
+      return false;
+    }
+  }
+  if (obj.playCheckpoints !== undefined) {
+    if (
+      !Array.isArray(obj.playCheckpoints) ||
+      obj.playCheckpoints.length > 50 ||
+      !obj.playCheckpoints.every((cp) => {
+        if (!cp || typeof cp !== 'object') return false;
+        const c = cp as Record<string, unknown>;
+        return (
+          typeof c.id === 'string' &&
+          typeof c.name === 'string' &&
+          vec(c) &&
+          (c.yaw === undefined ||
+            (typeof c.yaw === 'number' && Number.isFinite(c.yaw)))
+        );
+      })
+    ) {
+      return false;
+    }
+  }
+  if (obj.playHud !== undefined) {
+    if (!obj.playHud || typeof obj.playHud !== 'object') return false;
+    const ph = obj.playHud as Record<string, unknown>;
+    if (
+      ph.variables !== undefined &&
+      (!Array.isArray(ph.variables) || ph.variables.length > 12)
+    ) {
+      return false;
+    }
+    if (
+      ph.quests !== undefined &&
+      (!Array.isArray(ph.quests) || ph.quests.length > 16)
+    ) {
+      return false;
+    }
+  }
   return obj.objs.every((raw) => {
     if (!raw || typeof raw !== 'object') return false;
     const o = raw as Record<string, unknown>;
@@ -128,6 +261,38 @@ function validarSingleScene(j: unknown): j is SerializedScene {
       return false;
     }
     if (
+      o.id !== undefined &&
+      (typeof o.id !== 'string' || o.id.length > 80)
+    ) {
+      return false;
+    }
+    if (
+      o.isTriggerZone !== undefined &&
+      typeof o.isTriggerZone !== 'boolean'
+    ) {
+      return false;
+    }
+    if (
+      o.triggers !== undefined &&
+      (!Array.isArray(o.triggers) || o.triggers.length > 20)
+    ) {
+      return false;
+    }
+    if (
+      o.motion !== undefined &&
+      o.motion !== null &&
+      typeof o.motion !== 'object'
+    ) {
+      return false;
+    }
+    if (
+      o.collectible !== undefined &&
+      o.collectible !== null &&
+      typeof o.collectible !== 'object'
+    ) {
+      return false;
+    }
+    if (
       o.shininess !== undefined &&
       (typeof o.shininess !== 'number' ||
         !Number.isFinite(o.shininess) ||
@@ -141,6 +306,48 @@ function validarSingleScene(j: unknown): j is SerializedScene {
       (typeof o.specularColor !== 'string' || o.specularColor.length > 32)
     ) {
       return false;
+    }
+    if (o.pbr !== undefined && o.pbr !== null) {
+      if (typeof o.pbr !== 'object') return false;
+      const p = o.pbr as Record<string, unknown>;
+      const validPbrPresets = ['skin', 'metal', 'wood', 'stone', 'plastic', 'fabric'];
+      if (
+        p.preset !== undefined &&
+        p.preset !== null &&
+        (typeof p.preset !== 'string' || !validPbrPresets.includes(p.preset))
+      ) {
+        return false;
+      }
+      const numCheck = (v: unknown, min: number, max: number) =>
+        v === undefined ||
+        (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max);
+      if (
+        !numCheck(p.metalness, 0, 1) ||
+        !numCheck(p.roughness, 0, 1) ||
+        !numCheck(p.normalScale, 0, 3) ||
+        !numCheck(p.repeat, 0.1, 20) ||
+        !numCheck(p.sheen, 0, 1) ||
+        !numCheck(p.clearcoat, 0, 1)
+      ) {
+        return false;
+      }
+      for (const slot of [
+        'albedoMap',
+        'normalMap',
+        'roughnessMap',
+        'metalnessMap',
+        'aoMap',
+        'skinTone',
+        'sheenColor',
+      ]) {
+        if (
+          p[slot] !== undefined &&
+          p[slot] !== null &&
+          (typeof p[slot] !== 'string' || (p[slot] as string).length > 64)
+        ) {
+          return false;
+        }
+      }
     }
     if (o.showDims !== undefined && typeof o.showDims !== 'boolean') {
       return false;
@@ -188,6 +395,31 @@ export function validarEscena(j: unknown): j is SerializedScene {
           typeof sh.name === 'string' &&
           (sh.orientation === 'portrait' || sh.orientation === 'landscape') &&
           validarSingleScene(sh.scene)
+        );
+      })
+    ) {
+      return false;
+    }
+  }
+  if (
+    obj.activeLevelIndex !== undefined &&
+    (typeof obj.activeLevelIndex !== 'number' ||
+      !Number.isInteger(obj.activeLevelIndex) ||
+      obj.activeLevelIndex < 0)
+  ) {
+    return false;
+  }
+  if (obj.levels !== undefined) {
+    if (
+      !Array.isArray(obj.levels) ||
+      obj.levels.length > 30 ||
+      !obj.levels.every((lv) => {
+        if (!lv || typeof lv !== 'object') return false;
+        const l = lv as Record<string, unknown>;
+        return (
+          typeof l.id === 'string' &&
+          typeof l.name === 'string' &&
+          validarSingleScene(l.scene)
         );
       })
     ) {
@@ -288,6 +520,54 @@ const DEFAULT_MEASURE_UNIT_KEY = 'constructor3d_default_measure_unit';
 const MARKER_SCALE_2D_KEY = 'constructor3d_marker_scale_2d';
 const TRANSFORM_GIZMO_ENABLED_KEY = 'constructor3d_transform_gizmo_enabled';
 const TRANSFORM_GIZMO_MODE_KEY = 'constructor3d_transform_gizmo_mode';
+const SOUND_SETTINGS_KEY = 'constructor3d_sound_settings';
+
+export const DEFAULT_SOUND_SETTINGS: PlaySoundSettings = {
+  enabled: true,
+  masterVolume: 0.78,
+  sfxVolume: 0.88,
+  ambienceVolume: 0.55,
+  ambiencePreset: 'auto',
+};
+
+export function loadLocalSoundSettings(): PlaySoundSettings {
+  try {
+    const raw = localStorage.getItem(SOUND_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SOUND_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<PlaySoundSettings>;
+    const validPresets = new Set<SoundAmbiencePreset>([
+      'auto',
+      'brisa',
+      'noche',
+      'caverna',
+      'estudio',
+      'off',
+    ]);
+    const clamp01 = (v: unknown, fb: number) =>
+      typeof v === 'number' && Number.isFinite(v)
+        ? Math.min(1, Math.max(0, v))
+        : fb;
+    return {
+      enabled: parsed.enabled !== false,
+      masterVolume: clamp01(parsed.masterVolume, DEFAULT_SOUND_SETTINGS.masterVolume),
+      sfxVolume: clamp01(parsed.sfxVolume, DEFAULT_SOUND_SETTINGS.sfxVolume),
+      ambienceVolume: clamp01(parsed.ambienceVolume, DEFAULT_SOUND_SETTINGS.ambienceVolume),
+      ambiencePreset: validPresets.has(parsed.ambiencePreset as SoundAmbiencePreset)
+        ? (parsed.ambiencePreset as SoundAmbiencePreset)
+        : 'auto',
+    };
+  } catch {
+    return { ...DEFAULT_SOUND_SETTINGS };
+  }
+}
+
+export function saveLocalSoundSettings(settings: PlaySoundSettings): void {
+  try {
+    localStorage.setItem(SOUND_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore
+  }
+}
 
 export function loadLocalTheme(): ThemeMode {
   try {

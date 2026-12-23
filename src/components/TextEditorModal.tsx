@@ -201,6 +201,12 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const fitViewRef = useRef(fitView);
+  fitViewRef.current = fitView;
+  const syncNumInputsRef = useRef(syncNumInputs);
+  syncNumInputsRef.current = syncNumInputs;
+  const is2DRef = useRef(is2D);
+  is2DRef.current = is2D;
 
   useEffect(() => {
     const o = engine.getObjectByUid(uid);
@@ -214,7 +220,7 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
 
     const h = new THREE.Color(o.co).getHex();
     const lum = (0.299 * ((h >> 16) & 255) + 0.587 * ((h >> 8) & 255) + 0.114 * (h & 255)) / 255;
-    const smallShape = is2D || o.d.y < 0.5 || o.d.x < 0.5;
+    const smallShape = is2DRef.current || o.d.y < 0.5 || o.d.x < 0.5;
     const initial: TextConfig = o.txt
       ? { ...o.txt }
       : {
@@ -232,13 +238,13 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
     o.txt = { ...initial };
     engine.txtDib(o);
     setTextConfig(initial);
-    syncNumInputs(initial, null);
-    requestAnimationFrame(() => fitView());
+    syncNumInputsRef.current(initial, null);
+    requestAnimationFrame(() => fitViewRef.current());
 
     return () => {
       engine.setModalPaused(false);
     };
-  }, [engine, fitView, is2D, syncNumInputs, uid]);
+  }, [engine, uid]);
 
   useEffect(() => {
     draw();

@@ -1,5 +1,5 @@
 import { Keyboard, RotateCcw, X } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_SHORTCUTS,
   eventToCombo,
@@ -23,9 +23,17 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
   const [listeningId, setListeningId] = useState<ShortcutActionId | null>(null);
   const [conflictMsg, setConflictMsg] = useState<string | null>(null);
 
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const listeningIdRef = useRef(listeningId);
+  listeningIdRef.current = listeningId;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (listeningId) {
+      const activeListeningId = listeningIdRef.current;
+      if (activeListeningId) {
         e.preventDefault();
         e.stopPropagation();
         if (e.key === 'Escape') {
@@ -33,7 +41,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
           return;
         }
         if (e.key === 'Backspace' && e.shiftKey) {
-          setDraft((prev) => ({ ...prev, [listeningId]: '' }));
+          setDraft((prev) => ({ ...prev, [activeListeningId]: '' }));
           setListeningId(null);
           setConflictMsg(null);
           return;
@@ -49,16 +57,17 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
           return;
         }
 
+        const currentDraft = draftRef.current;
         const existingConflict = SHORTCUT_DEFINITIONS.find(
           (def) =>
-            def.id !== listeningId &&
-            draft[def.id].toLowerCase() === combo.toLowerCase()
+            def.id !== activeListeningId &&
+            currentDraft[def.id].toLowerCase() === combo.toLowerCase()
         );
 
         setDraft((prev) => {
-          const next = { ...prev, [listeningId]: combo };
+          const next = { ...prev, [activeListeningId]: combo };
           if (existingConflict) {
-            next[existingConflict.id] = prev[listeningId] || '';
+            next[existingConflict.id] = prev[activeListeningId] || '';
           }
           return next;
         });
@@ -76,13 +85,13 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
 
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
 
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [draft, listeningId, onClose]);
+  }, []);
 
   const categories = ['Archivo', 'Edición', 'Cámara y Vista', 'Herramientas'] as const;
 

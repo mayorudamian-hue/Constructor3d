@@ -3,11 +3,15 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { RecoveryModal, UnsavedModal } from './components/ConfirmModals';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { GlobalRulesModal } from './components/GlobalRulesModal';
 import { LeftPanel } from './components/LeftPanel';
+import { LevelBar } from './components/LevelBar';
+import { LogicEditorModal } from './components/LogicEditorModal';
 import { MenuBar } from './components/MenuBar';
 import { MeasureOverlay } from './components/MeasureOverlay';
 import { MeshEditOverlay } from './components/MeshEditOverlay';
 import { NewSceneModal } from './components/NewSceneModal';
+import { PlayOverlay } from './components/PlayOverlay';
 import { RightPanel } from './components/RightPanel';
 import { SaveModal } from './components/SaveModal';
 import { SheetBar } from './components/SheetBar';
@@ -19,6 +23,8 @@ import { VertexEditorModal } from './components/VertexEditorModal';
 import { SHAPE_DEFS, SNAP_OPTIONS, SNAP_OPTIONS_2D } from './constants/shapes';
 import { DEFAULT_SHORTCUTS, matchesCombo } from './constants/shortcuts';
 import { SceneEngine } from './engine/SceneEngine';
+import { DEFAULT_TERRAIN_CONFIG } from './utils/terrain';
+import { DEFAULT_FLOOR_GUIDES_CONFIG } from './utils/floorGuides';
 import {
   auth,
   signInWithGoogle,
@@ -36,6 +42,7 @@ import type {
   MeasureLabelView,
   MeasureUnit,
   PlacementTagView,
+  PlayTelemetryView,
   SelectionBoxView,
   SerializedScene,
   SheetOrientation,
@@ -54,6 +61,7 @@ import {
   loadLocalDefaultMeasureUnit,
   loadLocalMarkerScale2D,
   loadLocalShortcuts,
+  loadLocalSoundSettings,
   loadLocalTheme,
   loadLocalTransformGizmoEnabled,
   loadLocalTransformGizmoMode,
@@ -65,18 +73,25 @@ import {
   saveLocalTransformGizmoEnabled,
   saveLocalTransformGizmoMode,
 } from './utils/storage';
+import { DEFAULT_PLAY_AVATAR_CONFIG } from './utils/playPhysics';
+import { DEFAULT_ENVIRONMENT_CONFIG } from './utils/environment';
+import { DEFAULT_PLAY_HUD_CONFIG } from './utils/gameLogic';
+import { soundEngine } from './utils/soundEngine';
 
 const INITIAL_SNAPSHOT: EngineSnapshot = {
   workspaceMode: '3d',
   sheetOrientation: 'portrait',
   activeSheetIndex: 0,
   sheets: [],
+  activeLevelIndex: 0,
+  levels: [],
   dim: { x: 4, y: 3, z: 2.5 },
   colDef: false,
-  shadowDef: false,
+  shadowDef: true,
   sunElevationDeg: 45,
   sunAzimuthDeg: 0,
   showSunGuide: false,
+  environment: { ...DEFAULT_ENVIRONMENT_CONFIG },
   paso: 0.5,
   markerScale2D: 1,
   transformGizmoEnabled: true,
@@ -106,9 +121,23 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
   selectedNote: null,
   notes: [],
   collisionCount: 0,
+  dynamicCount: 0,
+  climbableCount: 0,
+  hazardCount: 0,
   shadowCount: 0,
   sunRayCount: 0,
+  hiddenCount: 0,
   totalObjects: 0,
+  performanceMode: false,
+  sectionCutEnabled: false,
+  sectionCutZ: 2.0,
+  terrain: { ...DEFAULT_TERRAIN_CONFIG },
+  terrainBrushMode: 'none',
+  terrainBrushRadius: 2.5,
+  terrainBrushStrength: 0.55,
+  floorGuides: { ...DEFAULT_FLOOR_GUIDES_CONFIG, zones: [] },
+  selectedFloorGuideId: null,
+  showTriggerLinks: true,
   selectedUid: null,
   selectedGroupId: null,
   markedUids: [],
@@ -134,6 +163,63 @@ const INITIAL_SNAPSHOT: EngineSnapshot = {
     activeIndex: 0,
   },
   meshEdit: null,
+  playMode: {
+    active: false,
+    paused: false,
+    perspective: 'first',
+    gravityEnabled: true,
+    collideAllSolids: true,
+    grounded: true,
+    climbing: false,
+    liquidState: 'none',
+    submerged: false,
+    pointerLocked: false,
+    lives: 3,
+    maxLives: 3,
+    score: 0,
+    hasScoreTriggers: false,
+    elapsedTimeSec: 0,
+    timerMode: 'countup',
+    timerRemainingSec: 60,
+    coinsCollected: 0,
+    coinsTotal: 0,
+    keysCollected: 0,
+    keysTotal: 0,
+    collectedKeys: [],
+    inventory: [],
+    selectedInventoryId: null,
+    variables: [],
+    hudConfig: { ...DEFAULT_PLAY_HUD_CONFIG, variables: [] },
+    activeMessage: null,
+    interactPrompt: null,
+    gameOver: false,
+    victory: false,
+    currentLevelIndex: 0,
+    totalLevels: 1,
+    currentLevelName: 'Nivel 1',
+    hasGoalInLevel: false,
+    activeCheckpointId: null,
+    activeCheckpointName: null,
+    checkpointsReached: 0,
+    checkpointsTotal: 0,
+    vehicleState: null,
+    activeDialogue: null,
+  },
+  motionPreviewUid: null,
+  motionPreviewGroupId: null,
+  npcPreviewUid: null,
+  placingNpcWaypointUid: null,
+  playSpawn: null,
+  placingPlaySpawn: false,
+  playCheckpoints: [],
+  placingPlayCheckpoint: false,
+  playGoal: null,
+  placingPlayGoal: false,
+  playMaxLives: 3,
+  playAvatar: { ...DEFAULT_PLAY_AVATAR_CONFIG },
+  playHud: { ...DEFAULT_PLAY_HUD_CONFIG, variables: [] },
+  logicGraphs: [],
+  soundSettings: loadLocalSoundSettings(),
   webglError: null,
 };
 
@@ -169,6 +255,38 @@ function ConstructorApp() {
     count: 0,
   });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [playTelemetry, setPlayTelemetry] = useState<PlayTelemetryView>({
+    pos: { x: 0, y: 0, z: 0 },
+    speed: 0,
+    grounded: true,
+    climbing: false,
+    liquidState: 'none',
+    submerged: false,
+    lives: 3,
+    maxLives: 3,
+    score: 0,
+    elapsedTimeSec: 0,
+    timerMode: 'countup',
+    timerRemainingSec: 60,
+    coinsCollected: 0,
+    coinsTotal: 0,
+    keysCollected: 0,
+    keysTotal: 0,
+    collectedKeys: [],
+    inventory: [],
+    selectedInventoryId: null,
+    variables: [],
+    activeMessage: null,
+    interactPrompt: null,
+    activeCheckpointName: null,
+    damageFlash: false,
+    currentLevelIndex: 0,
+    totalLevels: 1,
+    currentLevelName: 'Nivel 1',
+    hasGoalInLevel: false,
+    vehicleState: null,
+    activeDialogue: null,
+  });
 
   // Auth & Cloud Sync
   const [user, setUser] = useState<User | null>(null);
@@ -180,8 +298,11 @@ function ConstructorApp() {
   const [vertexEditorUid, setVertexEditorUid] = useState<number | null>(null);
   const [textEditorUid, setTextEditorUid] = useState<number | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [globalRulesOpen, setGlobalRulesOpen] = useState(false);
+  const [logicEditorOpen, setLogicEditorOpen] = useState(false);
   const [cloudOpen, setCloudOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
+  const [playInventoryOpen, setPlayInventoryOpen] = useState(false);
   const [recoveryRecord, setRecoveryRecord] = useState<AutoSaveRecord | null>(null);
   const [unsavedAction, setUnsavedAction] = useState<PendingUnsavedAction>(null);
 
@@ -247,6 +368,7 @@ function ConstructorApp() {
               ? prev
               : box
           ),
+        onPlayTelemetryChange: (tel) => setPlayTelemetry(tel),
         onToast: (type, msg) => addToast(type, msg),
       },
       loadLocalTheme(),
@@ -530,10 +652,30 @@ function ConstructorApp() {
     vertexEditorUid !== null ||
     textEditorUid !== null ||
     shortcutsOpen ||
+    logicEditorOpen ||
     cloudOpen ||
     saveOpen ||
     recoveryRecord !== null ||
     unsavedAction !== null;
+
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const shortcutsRef = useRef(shortcuts);
+  shortcutsRef.current = shortcuts;
+  const anyModalOpenRef = useRef(anyModalOpen);
+  anyModalOpenRef.current = anyModalOpen;
+  const editingNoteIdRef = useRef(editingNoteId);
+  editingNoteIdRef.current = editingNoteId;
+  const rightNotesOpenRef = useRef(rightNotesOpen);
+  rightNotesOpenRef.current = rightNotesOpen;
+  const handleToggleSnapCycleRef = useRef(handleToggleSnapCycle);
+  handleToggleSnapCycleRef.current = handleToggleSnapCycle;
+  const handleToggleThemeRef = useRef(handleToggleTheme);
+  handleToggleThemeRef.current = handleToggleTheme;
+  const requestNewSceneRef = useRef(requestNewScene);
+  requestNewSceneRef.current = requestNewScene;
+  const requestOpenSceneRef = useRef(requestOpenScene);
+  requestOpenSceneRef.current = requestOpenScene;
 
   useEffect(() => {
     const isTypingTarget = (target: EventTarget | null) => {
@@ -543,8 +685,8 @@ function ConstructorApp() {
     };
 
     const actionHandlers: Record<ShortcutActionId, () => void> = {
-      newScene: requestNewScene,
-      openScene: requestOpenScene,
+      newScene: () => requestNewSceneRef.current(),
+      openScene: () => requestOpenSceneRef.current(),
       saveScene: () => setSaveOpen(true),
       capturePng: () => engineRef.current?.capturarPNG(),
       cloudSync: () => setCloudOpen(true),
@@ -553,7 +695,7 @@ function ConstructorApp() {
       duplicate: () => engineRef.current?.duplicateActive(),
       delete: () => engineRef.current?.deleteActive(),
       groupSelected: () => {
-        if (engineRef.current && snapshot.markedUids.length >= 2) {
+        if (engineRef.current && snapshotRef.current.markedUids.length >= 2) {
           engineRef.current.agrupar('');
         }
       },
@@ -571,21 +713,22 @@ function ConstructorApp() {
       toggleMeasureFlat: () => engineRef.current?.alternarMedicion(true),
       toggleMeasureCota: () => engineRef.current?.alternarMedicionCota(),
       toggleMeasureAngle: () => engineRef.current?.alternarMedicionAngulo(),
-      toggleSnap: handleToggleSnapCycle,
+      toggleSnap: () => handleToggleSnapCycleRef.current(),
       toggleVertexSnap: () => engineRef.current?.toggleVertexSnap(),
-      toggleTheme: handleToggleTheme,
+      toggleTheme: () => handleToggleThemeRef.current(),
       togglePanels: () => setPanelsOpen((p) => !p),
       openShortcuts: () => setShortcutsOpen(true),
     };
 
     const mapMoveKey = (e: KeyboardEvent): string | null => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return null;
       const k = e.key.toLowerCase();
       if (k === 'w' || k === 'arrowup') return 'w';
       if (k === 's' || k === 'arrowdown') return 's';
       if (k === 'a' || k === 'arrowleft') return 'a';
       if (k === 'd' || k === 'arrowright') return 'd';
-      if (k === 'r' || k === 'pageup') return 'up';
-      if (k === 'f' || k === 'pagedown') return 'dn';
+      if ((k === 'r' || k === 'pageup') && !snapshotRef.current.meshEdit?.active) return 'up';
+      if ((k === 'f' || k === 'pagedown') && !snapshotRef.current.meshEdit?.active) return 'dn';
       if (e.key === 'Shift') return 'sh';
       return null;
     };
@@ -600,10 +743,257 @@ function ConstructorApp() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       const engine = engineRef.current;
-      if (!engine || anyModalOpen || isTypingTarget(e.target)) return;
+      const snap = snapshotRef.current;
+      if (!engine || anyModalOpenRef.current || isTypingTarget(e.target)) return;
+
+      // Play Mode controls take complete priority over Editor shortcuts
+      if (snap.playMode.active || engine.isPlayModeActive()) {
+        const lower = e.key.toLowerCase();
+        const activeIntro = snap.playMode.intro;
+        if (activeIntro?.active) {
+          if (e.key === 'Escape' && !e.repeat) {
+            e.preventDefault();
+            engine.skipPlayIntro();
+            return;
+          }
+          if (
+            (e.code === 'Space' || e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') &&
+            !e.repeat &&
+            !e.ctrlKey &&
+            !e.metaKey
+          ) {
+            e.preventDefault();
+            soundEngine.unlock();
+            engine.advancePlayIntro();
+            return;
+          }
+          if (lower === 'p' && !e.repeat && !e.ctrlKey && !e.metaKey) {
+            e.preventDefault();
+            engine.togglePlayIntroPause();
+            return;
+          }
+          e.preventDefault();
+          return;
+        }
+        const activeDialogue = snap.playMode.activeDialogue;
+        if (activeDialogue && !snap.playMode.paused && !snap.playMode.gameOver && !snap.playMode.victory) {
+          if (e.key === 'Escape' && !e.repeat) {
+            e.preventDefault();
+            engine.closePlayDialogue();
+            return;
+          }
+          if ((lower === 'e' || e.key === 'Enter' || e.code === 'Space' || e.key === ' ') && !e.repeat && !e.ctrlKey && !e.metaKey) {
+            e.preventDefault();
+            soundEngine.unlock();
+            if (activeDialogue.choices.length === 0) {
+              engine.advancePlayDialogue();
+            }
+            return;
+          }
+          if (/^[1-9]$/.test(e.key) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            const idx = Number(e.key) - 1;
+            const choice = activeDialogue.choices[idx];
+            if (choice) {
+              soundEngine.unlock();
+              engine.choosePlayDialogueOption(choice.id);
+            }
+            return;
+          }
+          if (
+            lower === 'w' || lower === 'a' || lower === 's' || lower === 'd' ||
+            e.key.startsWith('Arrow') || lower === 'f' || lower === 'q' || lower === 'i' || lower === 'r'
+          ) {
+            e.preventDefault();
+            return;
+          }
+        }
+        const activeOrderMenu = snap.playMode.rts?.orderMenu;
+        if (activeOrderMenu?.open && !snap.playMode.paused && !snap.playMode.gameOver && !snap.playMode.victory) {
+          if (e.key === 'Escape' && !e.repeat) {
+            e.preventDefault();
+            engine.closePlayRtsOrderMenu();
+            return;
+          }
+          if (lower === 'o' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            engine.closePlayRtsOrderMenu();
+            return;
+          }
+          if (/^[1-4]$/.test(e.key) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            e.preventDefault();
+            soundEngine.unlock();
+            const orders = ['gather', 'build', 'follow', 'defend'] as const;
+            const chosen = orders[Number(e.key) - 1];
+            if (chosen) engine.issuePlayRtsOrder(chosen);
+            return;
+          }
+          if (
+            lower === 'w' || lower === 'a' || lower === 's' || lower === 'd' ||
+            e.key.startsWith('Arrow') || lower === 'f' || lower === 'q' || lower === 'i' || lower === 'r' || lower === 'b'
+          ) {
+            e.preventDefault();
+            return;
+          }
+        }
+        const activeTrainingPanel = snap.playMode.rts?.trainingPanel;
+        if (activeTrainingPanel?.open && !snap.playMode.paused && !snap.playMode.gameOver && !snap.playMode.victory) {
+          if (e.key === 'Escape' && !e.repeat) {
+            e.preventDefault();
+            engine.closePlayRtsTraining();
+            return;
+          }
+          if (
+            lower === 'w' || lower === 'a' || lower === 's' || lower === 'd' ||
+            e.key.startsWith('Arrow') || lower === 'f' || lower === 'q' || lower === 'i' || lower === 'r' || lower === 'b' || lower === 'o'
+          ) {
+            e.preventDefault();
+            return;
+          }
+        }
+        if (e.code === 'Space' || e.key === ' ') {
+          e.preventDefault();
+          soundEngine.unlock();
+          if (
+            document.activeElement instanceof HTMLButtonElement &&
+            document.activeElement !== document.body
+          ) {
+            document.activeElement.blur();
+          }
+          engine.setMoveKey('sp', true);
+          if (!e.repeat) engine.triggerPlayJump();
+          return;
+        }
+        if (lower === 'w' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          soundEngine.unlock();
+          engine.setMoveKey('w', true);
+          return;
+        }
+        if (lower === 's' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          soundEngine.unlock();
+          engine.setMoveKey('s', true);
+          return;
+        }
+        if (lower === 'a' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          soundEngine.unlock();
+          engine.setMoveKey('a', true);
+          return;
+        }
+        if (lower === 'd' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          soundEngine.unlock();
+          engine.setMoveKey('d', true);
+          return;
+        }
+        if (e.key === 'Shift') {
+          engine.setMoveKey('sh', true);
+          return;
+        }
+        if (lower === 'f' && !e.repeat && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          soundEngine.unlock();
+          engine.triggerPlayPush();
+          return;
+        }
+        if (lower === 'e' && !e.repeat && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          soundEngine.unlock();
+          engine.triggerPlayInteract();
+          return;
+        }
+        if (lower === 'm' && !e.repeat && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          soundEngine.unlock();
+          engine.toggleSoundMuted();
+          return;
+        }
+        if ((lower === 'c' || lower === 'v') && !e.repeat && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          engine.togglePlayPerspective();
+          return;
+        }
+        if (lower === 'p' && !e.repeat && !e.ctrlKey && !e.metaKey) {
+          if (!snap.playMode.gameOver && !snap.playMode.victory) {
+            e.preventDefault();
+            engine.togglePlayPause();
+          }
+          return;
+        }
+        if (lower === 'b' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          soundEngine.unlock();
+          engine.togglePlayBuildMode();
+          return;
+        }
+        if (lower === 'o' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          soundEngine.unlock();
+          if (snap.playMode.rts?.orderMenu?.open) {
+            engine.closePlayRtsOrderMenu();
+          } else {
+            engine.openPlayRtsOrderMenu('all');
+          }
+          return;
+        }
+        if (lower === 'r' && !e.repeat && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          if (snap.playMode.rts?.buildMode.active) {
+            engine.rotatePlayBuilding(45);
+          } else {
+            engine.restartPlayMode();
+          }
+          return;
+        }
+        if (lower === 'i' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          setPlayInventoryOpen((prev) => !prev);
+          return;
+        }
+        if (lower === 'q' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          e.preventDefault();
+          soundEngine.unlock();
+          engine.dropPlayInventoryItem();
+          return;
+        }
+        if (
+          /^[1-9]$/.test(e.key) &&
+          !e.repeat &&
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey
+        ) {
+          e.preventDefault();
+          if (snap.playMode.rts?.buildMode.active) {
+            const buildingOrder = ['casa', 'muro', 'torre', 'molino', 'cuartel', 'centro'] as const;
+            const bId = buildingOrder[Number(e.key) - 1];
+            if (bId) engine.selectPlayBuilding(bId);
+          } else {
+            engine.selectPlayInventorySlot(Number(e.key) - 1);
+          }
+          return;
+        }
+        if (
+          e.key === 'Escape' &&
+          !snap.playMode.pointerLocked &&
+          !snap.playMode.gameOver &&
+          !snap.playMode.victory
+        ) {
+          e.preventDefault();
+          if (snap.playMode.rts?.buildMode.active) {
+            engine.togglePlayBuildMode(false);
+          } else {
+            engine.togglePlayPause();
+          }
+          return;
+        }
+        return;
+      }
 
       // Walk / Fly camera controls take priority on navigation keys
-      if (snapshot.cameraMode !== 'o') {
+      if (snap.cameraMode !== 'o') {
         const mv = mapMoveKey(e);
         if (mv) {
           e.preventDefault();
@@ -613,80 +1003,97 @@ function ConstructorApp() {
       }
 
       if (e.key === 'Escape') {
-        if (editingNoteId) {
+        if (editingNoteIdRef.current) {
           setEditingNoteId(null);
           return;
         }
-        if (rightNotesOpen) {
+        if (rightNotesOpenRef.current) {
           setRightNotesOpen(false);
           return;
         }
-        if (snapshot.meshEdit?.active) {
+        if (snap.meshEdit?.active) {
+          if (engine.cancelMeshEditDrawEdgeIfAny()) return;
           if (engine.cancelActiveMeshEditDragIfAny()) return;
           engine.exitMeshEditMode(true);
           return;
         }
-        if (snapshot.noteMode) {
+        if (snap.noteMode) {
           engine.cancelNoteMode();
           return;
         }
-        if (snapshot.relocatingMeasureVertex) {
+        if (snap.relocatingMeasureVertex) {
           engine.cancelRelocateMeasureVertex();
           return;
         }
-        if (snapshot.pendingPlacement) {
+        if (snap.pendingPlacement) {
           engine.cancelarColocacion();
           return;
         }
-        if (snapshot.marqueeMode) {
+        if (snap.placingPlaySpawn) {
+          engine.cancelPlacePlaySpawn();
+          return;
+        }
+        if (snap.placingPlayCheckpoint) {
+          engine.cancelPlacePlayCheckpoint();
+          return;
+        }
+        if (snap.placingPlayGoal) {
+          engine.cancelPlacePlayGoal();
+          return;
+        }
+        if (snap.placingNpcWaypointUid !== null && snap.placingNpcWaypointUid !== undefined) {
+          engine.cancelPlaceNpcWaypoint();
+          return;
+        }
+        if (snap.marqueeMode) {
           engine.setMarqueeMode(false);
           return;
         }
-        if (snapshot.segmentMode) {
+        if (snap.segmentMode) {
           engine.cancelSegmentMode();
           return;
         }
-        if (snapshot.measureHasStart) {
+        if (snap.measureHasStart) {
           engine.cancelarPuntoMedicion();
           return;
         }
-        if (snapshot.measureMode) {
+        if (snap.measureMode) {
           engine.terminarMedicion();
           return;
         }
-        if (snapshot.selectedMeasureId) {
+        if (snap.selectedMeasureId) {
           engine.selectMeasure(null);
           return;
         }
-        if (snapshot.selectedNoteId) {
+        if (snap.selectedNoteId) {
           engine.selectNote(null);
           return;
         }
-        if (snapshot.markedUids.length) {
+        if (snap.markedUids.length) {
           engine.clearMarked();
           return;
         }
-        if (snapshot.selectedUid !== null || snapshot.selectedGroupId !== null) {
+        if (snap.selectedUid !== null || snap.selectedGroupId !== null) {
           engine.elegir(null);
           return;
         }
       }
 
       if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (snapshot.meshEdit?.active) {
+        if (snap.meshEdit?.active) {
           e.preventDefault();
           engine.exitMeshEditMode(true);
           return;
         }
         if (
-          snapshot.workspaceMode === '3d' &&
-          snapshot.cameraMode === 'o' &&
-          snapshot.selectedObject &&
-          !snapshot.selectedObject.lk &&
-          !snapshot.selectedObject.groupLocked &&
-          !SHAPE_DEFS[snapshot.selectedObject.tipo]?.is2D &&
-          snapshot.selectedObject.tipo !== 'Punto' &&
-          snapshot.selectedObject.tipo !== 'Segmento'
+          snap.workspaceMode === '3d' &&
+          snap.selectedObject &&
+          !snap.selectedObject.lk &&
+          !snap.selectedObject.groupLocked &&
+          !SHAPE_DEFS[snap.selectedObject.tipo]?.is2D &&
+          !snap.selectedObject.npc?.enabled &&
+          snap.selectedObject.tipo !== 'Punto' &&
+          snap.selectedObject.tipo !== 'Segmento'
         ) {
           e.preventDefault();
           engine.enterMeshEditMode();
@@ -694,7 +1101,7 @@ function ConstructorApp() {
         }
       }
 
-      if (snapshot.meshEdit?.active && snapshot.cameraMode === 'o') {
+      if (snap.meshEdit?.active) {
         if (!e.ctrlKey && !e.metaKey && !e.altKey) {
           if (e.key === '1') {
             e.preventDefault();
@@ -716,6 +1123,21 @@ function ConstructorApp() {
             engine.toggleMeshEditXRay();
             return;
           }
+          if (e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            engine.toggleMeshEditDrawEdge();
+            return;
+          }
+          if (e.key.toLowerCase() === 'f') {
+            e.preventDefault();
+            engine.createMeshEditFace();
+            return;
+          }
+          if (e.key.toLowerCase() === 'j') {
+            e.preventDefault();
+            engine.connectMeshEditEdge();
+            return;
+          }
         }
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
           e.preventDefault();
@@ -724,18 +1146,18 @@ function ConstructorApp() {
         }
       }
 
-      // Orbit mode: plain arrow keys pan the scene; Alt + arrow keys nudge selection
-      if (snapshot.cameraMode === 'o' && !e.ctrlKey && !e.metaKey) {
+      // Alt + arrow keys nudge selection in any 3D/2D camera mode; plain arrows pan Orbit view
+      if (!e.ctrlKey && !e.metaKey) {
         const orbitArrow = mapOrbitArrow(e.key);
         if (orbitArrow) {
           if (e.altKey) {
             const hasTarget =
-              snapshot.selectedUid !== null ||
-              snapshot.selectedGroupId !== null ||
-              snapshot.markedUids.length > 0;
+              snap.selectedUid !== null ||
+              snap.selectedGroupId !== null ||
+              snap.markedUids.length > 0;
             if (hasTarget) {
               e.preventDefault();
-              const step = e.shiftKey ? 0.05 : snapshot.paso || 0.1;
+              const step = e.shiftKey ? 0.05 : snap.paso || 0.1;
               const dx =
                 e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
               const dy =
@@ -743,20 +1165,21 @@ function ConstructorApp() {
               engine.nudgeSelection(dx, dy);
               return;
             }
-          } else {
+          } else if (snap.cameraMode === 'o') {
             e.preventDefault();
             engine.setOrbitPanKey(orbitArrow, true);
             if (e.shiftKey) engine.setOrbitPanKey('sh', true);
             return;
           }
-        } else if (e.key === 'Shift') {
+        } else if (snap.cameraMode === 'o' && e.key === 'Shift') {
           engine.setOrbitPanKey('sh', true);
         }
       }
 
       // Match custom user shortcuts
+      const activeShortcuts = shortcutsRef.current;
       for (const actionId of Object.keys(DEFAULT_SHORTCUTS) as ShortcutActionId[]) {
-        const combo = shortcuts[actionId];
+        const combo = activeShortcuts[actionId];
         if (combo && matchesCombo(e, combo)) {
           e.preventDefault();
           actionHandlers[actionId]();
@@ -768,6 +1191,16 @@ function ConstructorApp() {
     const onKeyUp = (e: KeyboardEvent) => {
       const engine = engineRef.current;
       if (!engine) return;
+      if (snapshotRef.current.playMode.active || engine.isPlayModeActive()) {
+        const lower = e.key.toLowerCase();
+        if (e.code === 'Space' || e.key === ' ') engine.setMoveKey('sp', false);
+        else if (lower === 'w' || e.key === 'ArrowUp') engine.setMoveKey('w', false);
+        else if (lower === 's' || e.key === 'ArrowDown') engine.setMoveKey('s', false);
+        else if (lower === 'a' || e.key === 'ArrowLeft') engine.setMoveKey('a', false);
+        else if (lower === 'd' || e.key === 'ArrowRight') engine.setMoveKey('d', false);
+        else if (e.key === 'Shift') engine.setMoveKey('sh', false);
+        return;
+      }
       const mv = mapMoveKey(e);
       if (mv) engine.setMoveKey(mv, false);
       const orbitArrow = mapOrbitArrow(e.key);
@@ -781,26 +1214,19 @@ function ConstructorApp() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [
-    anyModalOpen,
-    editingNoteId,
-    rightNotesOpen,
-    handleToggleSnapCycle,
-    handleToggleTheme,
-    requestNewScene,
-    requestOpenScene,
-    shortcuts,
-    snapshot,
-  ]);
+  }, []);
 
   useEffect(() => {
-    if (anyModalOpen || snapshot.cameraMode !== 'o') {
+    if (anyModalOpen || snapshot.cameraMode !== 'o' || snapshot.playMode.active) {
       engineRef.current?.clearOrbitPanKeys();
     }
-    if (anyModalOpen || snapshot.cameraMode === 'o') {
+    if (anyModalOpen || (snapshot.cameraMode === 'o' && !snapshot.playMode.active)) {
       engineRef.current?.clearMoveKeys();
     }
-  }, [anyModalOpen, snapshot.cameraMode]);
+    if (!snapshot.playMode.active) {
+      setPlayInventoryOpen(false);
+    }
+  }, [anyModalOpen, snapshot.cameraMode, snapshot.playMode.active]);
 
   const engine = engineRef.current;
 
@@ -822,7 +1248,6 @@ function ConstructorApp() {
 
   const canEnterMeshEdit =
     snapshot.workspaceMode === '3d' &&
-    snapshot.cameraMode === 'o' &&
     !snapshot.meshEdit?.active &&
     !snapshot.selectedGroup &&
     snapshot.markedUids.length < 2 &&
@@ -830,8 +1255,30 @@ function ConstructorApp() {
     !snapshot.selectedObject.lk &&
     !snapshot.selectedObject.groupLocked &&
     !SHAPE_DEFS[snapshot.selectedObject.tipo]?.is2D &&
+    !snapshot.selectedObject.npc?.enabled &&
     snapshot.selectedObject.tipo !== 'Punto' &&
     snapshot.selectedObject.tipo !== 'Segmento';
+
+  const globalRulesCount =
+    snapshot.objects.reduce(
+      (acc, o) =>
+        acc +
+        (o.triggers?.length || 0) +
+        (o.npc?.enabled ? 1 : 0) +
+        (o.collectible ? 1 : 0) +
+        (o.motion && o.motion.mode !== 'none' ? 1 : 0),
+      0
+    ) +
+    snapshot.groups.reduce(
+      (acc, g) =>
+        acc +
+        (g.triggers?.length || 0) +
+        (g.collectible ? 1 : 0) +
+        (g.motion && g.motion.mode !== 'none' ? 1 : 0),
+      0
+    ) +
+    (snapshot.playHud.quests?.length || 0) +
+    (snapshot.playHud.variables?.length || 0);
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-zinc-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
@@ -895,6 +1342,10 @@ function ConstructorApp() {
         onSetShowSunGuide={(show) => engineRef.current?.setShowSunGuide(show)}
         onSetAllShadows={(en) => engineRef.current?.setAllShadows(en)}
         onSetAllSunRays={(en) => engineRef.current?.setAllSunRays(en)}
+        onApplySkyPreset={(preset) => engineRef.current?.applySkyPreset(preset)}
+        onSetEnvironment={(patch, commit) =>
+          engineRef.current?.setEnvironment(patch, commit)
+        }
         onToggleMarqueeMode={() => engineRef.current?.toggleMarqueeMode()}
         onToggleNoteMode={() => engineRef.current?.alternarModoNota()}
         onToggleNotesVisible={() =>
@@ -902,10 +1353,28 @@ function ConstructorApp() {
         }
         rightNotesOpen={rightNotesOpen}
         onOpenNotesPanel={handleOpenNotesPanel}
+        onStartPlay={() => engineRef.current?.startPlayMode()}
+        onStopPlay={() => engineRef.current?.stopPlayMode()}
+        onTogglePlayPause={() => engineRef.current?.togglePlayPause()}
+        onRestartPlay={() => engineRef.current?.restartPlayMode()}
+        onSetPlayPerspective={(p) => engineRef.current?.setPlayPerspective(p)}
+        onSetPlayGravity={(en) => engineRef.current?.setPlayGravityEnabled(en)}
+        onSetPlayCollideAll={(all) =>
+          engineRef.current?.setPlayCollideAllSolids(all)
+        }
+        onTogglePlacePlaySpawn={() => engineRef.current?.togglePlacePlaySpawn()}
+        onClearPlaySpawn={() => engineRef.current?.clearPlaySpawn()}
+        onTogglePlacePlayCheckpoint={() =>
+          engineRef.current?.togglePlacePlayCheckpoint()
+        }
+        onClearPlayCheckpoints={() => engineRef.current?.clearPlayCheckpoints()}
+        onTogglePlacePlayGoal={() => engineRef.current?.togglePlacePlayGoal()}
+        onClearPlayGoal={() => engineRef.current?.clearPlayGoal()}
+        onOpenGlobalRules={() => setGlobalRulesOpen(true)}
       />
 
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
-        {panelsOpen && (
+        {panelsOpen && !snapshot.playMode.active && (
           <LeftPanel
             snapshot={snapshot}
             onChangeDim={(ax, v) => engineRef.current?.setDimension(ax, v)}
@@ -914,6 +1383,17 @@ function ConstructorApp() {
             }
             onChangeMarkerScale2D={handleChangeMarkerScale2D}
             onAddPrimitive={(t) => engineRef.current?.startPlacePrimitive(t)}
+            onAddTriggerZone={() => engineRef.current?.addTriggerZone()}
+            onAddCollectible={(kind) => engineRef.current?.addCollectible(kind)}
+            onAddVehicle={(kind) => engineRef.current?.startPlaceVehicle(kind)}
+            onAddNpc={(preset) => engineRef.current?.startPlaceNpc(preset)}
+            onAddNpcRole={(role) => engineRef.current?.startPlaceNpcRole(role)}
+            onAddPuzzle={(kind) => engineRef.current?.startPlacePuzzle(kind)}
+            onAddResourceNode={(rt) => engineRef.current?.startPlaceResourceNode(rt)}
+            onAddRtsStarterKit={() => engineRef.current?.addRtsStarterKit()}
+            onAddRtsUnit={(kind) => engineRef.current?.addRtsUnitNpc(kind)}
+            onSetShowTriggerLinks={(enabled) => engineRef.current?.setShowTriggerLinks(enabled)}
+            onValidateGameSetup={() => engineRef.current?.validateGameSetup()}
             onAddPuntoCoords={(coords) =>
               engineRef.current?.addPunto(coords, { select: true, commit: true })
             }
@@ -923,6 +1403,54 @@ function ConstructorApp() {
             onImportObj={(files) => engineRef.current?.importObjFiles(files)}
             onSelectObject={(uid) => engineRef.current?.selectByUid(uid)}
             onSelectGroup={(gid) => engineRef.current?.selectGroupById(gid)}
+            onToggleObjectHidden={(uid) => engineRef.current?.toggleObjectHidden(uid)}
+            onToggleGroupHidden={(gid) => engineRef.current?.toggleGroupHidden(gid)}
+            onToggleGroupLock={(gid) => engineRef.current?.toggleGroupLockById(gid)}
+            onSoloGroupLayer={(gid) => engineRef.current?.soloGroupLayer(gid)}
+            onShowAllObjects={() => engineRef.current?.showAllEditorObjects()}
+            onSetSectionCut={(enabled, cutZ) => engineRef.current?.setSectionCut(enabled, cutZ)}
+            onSetPerformanceMode={(enabled) => engineRef.current?.setPerformanceMode(enabled)}
+            onSetTerrainEnabled={(enabled) => engineRef.current?.setTerrainEnabled(enabled)}
+            onApplyTerrainPreset={(preset) => engineRef.current?.applyTerrainPreset(preset)}
+            onUpdateTerrainConfig={(patch, commit) => engineRef.current?.updateTerrainConfig(patch, commit)}
+            onSetTerrainTextureImage={(file) => engineRef.current?.setTerrainTextureImage(file)}
+            onClearTerrainTextureImage={() => engineRef.current?.clearTerrainTextureImage()}
+            onSetTerrainBrush={(mode, radius, strength) =>
+              engineRef.current?.setTerrainBrush(mode, radius, strength)
+            }
+            onClearTerrainSculpt={() => engineRef.current?.clearTerrainSculpt()}
+            onResetTerrainFlat={() => engineRef.current?.resetTerrainFlat()}
+            onAddFloorPlaneObject={() => engineRef.current?.addFloorPlaneObject()}
+            onSetFloorGuidesEnabled={(enabled) =>
+              engineRef.current?.setFloorGuidesEnabled(enabled)
+            }
+            onSetFloorGuidesOptions={(patch) =>
+              engineRef.current?.setFloorGuidesOptions(patch)
+            }
+            onApplyFloorGuidePreset={(preset) =>
+              engineRef.current?.applyFloorGuidePreset(preset)
+            }
+            onAddFloorGuideZone={(shape) =>
+              engineRef.current?.addFloorGuideZone(shape)
+            }
+            onSelectFloorGuideZone={(id) =>
+              engineRef.current?.selectFloorGuideZone(id)
+            }
+            onUpdateFloorGuideZone={(id, patch, commit) =>
+              engineRef.current?.updateFloorGuideZone(id, patch, commit)
+            }
+            onDuplicateFloorGuideZone={(id) =>
+              engineRef.current?.duplicateFloorGuideZone(id)
+            }
+            onRemoveFloorGuideZone={(id) =>
+              engineRef.current?.removeFloorGuideZone(id)
+            }
+            onClearFloorGuideZones={() =>
+              engineRef.current?.clearFloorGuideZones()
+            }
+            onCenterSelectedInFloorGuide={(id) =>
+              engineRef.current?.centerSelectedObjectInFloorGuide(id)
+            }
             onToggleMarked={(uid, chk) => engineRef.current?.toggleMarked(uid, chk)}
             onClearMarked={() => engineRef.current?.clearMarked()}
             onToggleMarqueeMode={() => engineRef.current?.toggleMarqueeMode()}
@@ -931,6 +1459,49 @@ function ConstructorApp() {
             onDeleteMarked={() => engineRef.current?.eliminarMarcados()}
             onCameraMode={(m) => engineRef.current?.setCameraMode(m)}
             onWalkHere={() => engineRef.current?.walkHere()}
+            onTogglePlacePlaySpawn={() => engineRef.current?.togglePlacePlaySpawn()}
+            onClearPlaySpawn={() => engineRef.current?.clearPlaySpawn()}
+            onTogglePlacePlayCheckpoint={() =>
+              engineRef.current?.togglePlacePlayCheckpoint()
+            }
+            onRemovePlayCheckpoint={(id) =>
+              engineRef.current?.removePlayCheckpoint(id)
+            }
+            onClearPlayCheckpoints={() =>
+              engineRef.current?.clearPlayCheckpoints()
+            }
+            onTogglePlacePlayGoal={() => engineRef.current?.togglePlacePlayGoal()}
+            onClearPlayGoal={() => engineRef.current?.clearPlayGoal()}
+            onSetPlayMaxLives={(lives) =>
+              engineRef.current?.setPlayMaxLives(lives)
+            }
+            onSetPlayAvatar={(patch) =>
+              engineRef.current?.setPlayAvatarConfig(patch)
+            }
+            onImportCustomPlayAvatar={(files) =>
+              engineRef.current?.importCustomPlayAvatar(files)
+            }
+            onClearCustomPlayAvatar={() =>
+              engineRef.current?.clearCustomPlayAvatar()
+            }
+            onSetPlayHud={(patch) => engineRef.current?.setPlayHud(patch)}
+            onSetSoundSettings={(patch) => engineRef.current?.setSoundSettings(patch)}
+            onAddPlayVariable={() => engineRef.current?.addPlayVariable()}
+            onUpdatePlayVariable={(id, patch) =>
+              engineRef.current?.updatePlayVariable(id, patch)
+            }
+            onRemovePlayVariable={(id) =>
+              engineRef.current?.removePlayVariable(id)
+            }
+            onAddPlayQuest={() => engineRef.current?.addPlayQuest()}
+            onUpdatePlayQuest={(id, patch) =>
+              engineRef.current?.updatePlayQuest(id, patch)
+            }
+            onRemovePlayQuest={(id) => engineRef.current?.removePlayQuest(id)}
+            onStartPlay={() => engineRef.current?.startPlayMode()}
+            onStartPlayFromLevel={() =>
+              engineRef.current?.startPlayMode(snapshot.activeLevelIndex)
+            }
             onSetAllCollisions={(col) => engineRef.current?.setAllCollisions(col)}
             onChangeSunElevation={(deg, commit) =>
               engineRef.current?.setSunElevation(deg, commit)
@@ -941,6 +1512,10 @@ function ConstructorApp() {
             onSetShowSunGuide={(show) => engineRef.current?.setShowSunGuide(show)}
             onSetAllShadows={(en) => engineRef.current?.setAllShadows(en)}
             onSetAllSunRays={(en) => engineRef.current?.setAllSunRays(en)}
+            onApplySkyPreset={(preset) => engineRef.current?.applySkyPreset(preset)}
+            onSetEnvironment={(patch, commit) =>
+              engineRef.current?.setEnvironment(patch, commit)
+            }
             onViewPreset={(v) => engineRef.current?.vista(v)}
             onChangeSnap={(v) => engineRef.current?.setSnap(v)}
             onToggleVertexSnap={() => engineRef.current?.toggleVertexSnap()}
@@ -970,6 +1545,11 @@ function ConstructorApp() {
             className={`w-full h-full ${
               snapshot.measureMode ||
               snapshot.pendingPlacement ||
+              snapshot.placingPlaySpawn ||
+              snapshot.placingPlayCheckpoint ||
+              snapshot.placingPlayGoal ||
+              (snapshot.placingNpcWaypointUid !== null &&
+                snapshot.placingNpcWaypointUid !== undefined) ||
               snapshot.segmentMode ||
               snapshot.noteMode ||
               snapshot.relocatingMeasureVertex ||
@@ -988,116 +1568,218 @@ function ConstructorApp() {
             </div>
           )}
 
-          <MeasureOverlay
-            measureLabels={measureLabels}
-            placementTag={placementTag}
-            selectionBox={selectionBox}
-            marqueeMode={snapshot.marqueeMode}
-            pendingPlacement={snapshot.pendingPlacement}
-            measureMode={snapshot.measureMode}
-            measureKind={snapshot.measureKind}
-            measureParallel={snapshot.measureParallel}
-            measureUnit={snapshot.measureUnit}
-            angleFloorSnap={snapshot.angleFloorSnap}
-            measureHasStart={snapshot.measureHasStart}
-            measureStep={snapshot.measureStep}
-            selectedMeasure={snapshot.selectedMeasure}
-            selectedMeasureVertexIdx={snapshot.selectedMeasureVertexIdx}
-            relocatingMeasureVertex={snapshot.relocatingMeasureVertex}
-            segmentMode={snapshot.segmentMode}
-            segmentChain={snapshot.segmentChain}
-            segmentHasStart={snapshot.segmentHasStart}
-            snapInfo={snapshot.snapInfo}
-            cameraMode={snapshot.cameraMode}
-            onCancelMarquee={() => engineRef.current?.setMarqueeMode(false)}
-            onCancelPlacement={() => engineRef.current?.cancelarColocacion()}
-            onCancelSegment={() => engineRef.current?.cancelSegmentMode()}
-            onToggleSegmentChain={() =>
-              engineRef.current?.setSegmentChain(!snapshot.segmentChain)
-            }
-            onCancelMeasure={() => engineRef.current?.terminarMedicion()}
-            onToggleParallel={() =>
-              engineRef.current?.alternarMedicion(!snapshot.measureParallel)
-            }
-            onToggleCota={() => engineRef.current?.alternarMedicionCota()}
-            onToggleAngle={() => engineRef.current?.alternarMedicionAngulo()}
-            onChangeMeasureUnit={handleChangeMeasureUnit}
-            onToggleAngleFloorSnap={() => engineRef.current?.toggleAngleFloorSnap()}
-            onSelectMeasure={(id, vIdx = null) =>
-              engineRef.current?.selectMeasure(id, vIdx)
-            }
-            onStartRelocateMeasureVertex={(id, vIdx) =>
-              engineRef.current?.startRelocateMeasureVertex(id, vIdx)
-            }
-            onCancelRelocateMeasureVertex={() =>
-              engineRef.current?.cancelRelocateMeasureVertex()
-            }
-            onDeleteSelectedMeasure={() =>
-              engineRef.current?.deleteSelectedMeasure()
-            }
-            onMoveKey={(key, pressed) => engineRef.current?.setMoveKey(key, pressed)}
-            transformGizmoEnabled={snapshot.transformGizmoEnabled}
-            transformGizmoMode={snapshot.transformGizmoMode}
-            hasGizmoTarget={hasGizmoTarget}
-            meshEditActive={!!snapshot.meshEdit?.active}
-            canEnterMeshEdit={canEnterMeshEdit}
-            onEnterMeshEdit={() => engineRef.current?.enterMeshEditMode()}
-            onChangeTransformGizmoMode={handleChangeTransformGizmoMode}
-            onDisableTransformGizmo={() => handleSetTransformGizmoEnabled(false)}
-          />
-
-          {snapshot.meshEdit?.active && snapshot.cameraMode === 'o' && (
-            <MeshEditOverlay
-              meshEdit={snapshot.meshEdit}
-              paso={snapshot.paso}
+          {!snapshot.playMode.active && (
+            <MeasureOverlay
+              measureLabels={measureLabels}
+              placementTag={placementTag}
+              selectionBox={selectionBox}
+              marqueeMode={snapshot.marqueeMode}
+              pendingPlacement={snapshot.pendingPlacement}
+              placingPlaySpawn={snapshot.placingPlaySpawn}
+              placingPlayCheckpoint={snapshot.placingPlayCheckpoint}
+              placingPlayGoal={snapshot.placingPlayGoal}
+              placingNpcWaypoint={(() => {
+                if (
+                  snapshot.placingNpcWaypointUid === null ||
+                  snapshot.placingNpcWaypointUid === undefined
+                ) {
+                  return null;
+                }
+                const npcObj = snapshot.objects.find(
+                  (x) => x.uid === snapshot.placingNpcWaypointUid
+                );
+                if (!npcObj || !npcObj.npc?.enabled) return null;
+                return {
+                  name: npcObj.nombre,
+                  nextNum: (npcObj.npc.waypoints?.length ?? 0) + 1,
+                };
+              })()}
+              measureMode={snapshot.measureMode}
+              measureKind={snapshot.measureKind}
+              measureParallel={snapshot.measureParallel}
               measureUnit={snapshot.measureUnit}
-              onSetSubMode={(m) => engineRef.current?.setMeshEditSubMode(m)}
-              onUndo={() => engineRef.current?.deshacer()}
-              onRedo={() => engineRef.current?.rehacer()}
-              onExit={(commit) => engineRef.current?.exitMeshEditMode(commit)}
-              onSubdivide={(cuts) =>
-                engineRef.current?.subdivideMeshEditSelection(cuts ?? 1)
+              angleFloorSnap={snapshot.angleFloorSnap}
+              measureHasStart={snapshot.measureHasStart}
+              measureStep={snapshot.measureStep}
+              selectedMeasure={snapshot.selectedMeasure}
+              selectedMeasureVertexIdx={snapshot.selectedMeasureVertexIdx}
+              relocatingMeasureVertex={snapshot.relocatingMeasureVertex}
+              segmentMode={snapshot.segmentMode}
+              segmentChain={snapshot.segmentChain}
+              segmentHasStart={snapshot.segmentHasStart}
+              snapInfo={snapshot.snapInfo}
+              cameraMode={snapshot.cameraMode}
+              onCancelMarquee={() => engineRef.current?.setMarqueeMode(false)}
+              onCancelPlacement={() => engineRef.current?.cancelarColocacion()}
+              onCancelPlacePlaySpawn={() => engineRef.current?.cancelPlacePlaySpawn()}
+              onCancelPlacePlayCheckpoint={() =>
+                engineRef.current?.cancelPlacePlayCheckpoint()
               }
-              onDissolve={() => engineRef.current?.dissolveMeshEditVertices()}
-              onMergeCoplanar={() => engineRef.current?.mergeCoplanarMeshEditFaces()}
-              onPushFaces={(offset) => engineRef.current?.pushMeshEditFaces(offset)}
-              onSelectAll={() => engineRef.current?.selectAllMeshEdit()}
-              onClearSelection={() => engineRef.current?.clearMeshEditSelection()}
-              onToggleXRay={() => engineRef.current?.toggleMeshEditXRay()}
-              onFocusTarget={() => engineRef.current?.focusMeshEditTarget()}
-              onChangeSnap={(v) => engineRef.current?.setSnap(v)}
-              onSetVertexCoord={(ax, val) =>
-                engineRef.current?.setSelectedMeshVertexCoord(ax, val)
+              onCancelPlacePlayGoal={() => engineRef.current?.cancelPlacePlayGoal()}
+              onCancelPlaceNpcWaypoint={() =>
+                engineRef.current?.cancelPlaceNpcWaypoint()
               }
+              onCancelSegment={() => engineRef.current?.cancelSegmentMode()}
+              onToggleSegmentChain={() =>
+                engineRef.current?.setSegmentChain(!snapshot.segmentChain)
+              }
+              onCancelMeasure={() => engineRef.current?.terminarMedicion()}
+              onToggleParallel={() =>
+                engineRef.current?.alternarMedicion(!snapshot.measureParallel)
+              }
+              onToggleCota={() => engineRef.current?.alternarMedicionCota()}
+              onToggleAngle={() => engineRef.current?.alternarMedicionAngulo()}
+              onChangeMeasureUnit={handleChangeMeasureUnit}
+              onToggleAngleFloorSnap={() => engineRef.current?.toggleAngleFloorSnap()}
+              onSelectMeasure={(id, vIdx = null) =>
+                engineRef.current?.selectMeasure(id, vIdx)
+              }
+              onStartRelocateMeasureVertex={(id, vIdx) =>
+                engineRef.current?.startRelocateMeasureVertex(id, vIdx)
+              }
+              onCancelRelocateMeasureVertex={() =>
+                engineRef.current?.cancelRelocateMeasureVertex()
+              }
+              onDeleteSelectedMeasure={() =>
+                engineRef.current?.deleteSelectedMeasure()
+              }
+              onMoveKey={(key, pressed) => engineRef.current?.setMoveKey(key, pressed)}
+              transformGizmoEnabled={snapshot.transformGizmoEnabled}
+              transformGizmoMode={snapshot.transformGizmoMode}
+              hasGizmoTarget={hasGizmoTarget}
+              meshEditActive={!!snapshot.meshEdit?.active}
+              canEnterMeshEdit={canEnterMeshEdit}
+              onEnterMeshEdit={() => engineRef.current?.enterMeshEditMode()}
+              onChangeTransformGizmoMode={handleChangeTransformGizmoMode}
+              onDisableTransformGizmo={() => handleSetTransformGizmoEnabled(false)}
             />
           )}
 
-          <StickyNotesOverlay
-            notes={stickyNotes}
-            noteMode={snapshot.noteMode}
-            notesVisible={snapshot.notesVisible}
-            cameraMode={snapshot.cameraMode}
-            editingNoteId={editingNoteId}
-            onSetEditingNoteId={setEditingNoteId}
-            onSelectNote={(id) => engineRef.current?.selectNote(id)}
-            onFocusTarget={(id) => engineRef.current?.focusNoteTarget(id)}
-            onUpdateNoteText={(id, text) =>
-              engineRef.current?.updateStickyNote(id, { text })
-            }
-            onUpdateNoteColor={(id, color) =>
-              engineRef.current?.updateStickyNote(id, { color }, true)
-            }
-            onMoveNoteDelta={(id, dx, dy) =>
-              engineRef.current?.moveStickyNoteByScreenDelta(id, dx, dy)
-            }
-            onCommitNoteMove={() => engineRef.current?.commitStickyNoteMove()}
-            onMinimizeNote={(id) => engineRef.current?.setNoteMinimized(id, true)}
-            onDeleteNote={(id) => engineRef.current?.deleteStickyNote(id)}
-            onCancelNoteMode={() => engineRef.current?.cancelNoteMode()}
-          />
+          {!snapshot.playMode.active && snapshot.meshEdit?.active && (
+              <MeshEditOverlay
+                meshEdit={snapshot.meshEdit}
+                paso={snapshot.paso}
+                measureUnit={snapshot.measureUnit}
+                onSetSubMode={(m) => engineRef.current?.setMeshEditSubMode(m)}
+                onUndo={() => engineRef.current?.deshacer()}
+                onRedo={() => engineRef.current?.rehacer()}
+                onExit={(commit) => engineRef.current?.exitMeshEditMode(commit)}
+                onSubdivide={(cuts) =>
+                  engineRef.current?.subdivideMeshEditSelection(cuts ?? 1)
+                }
+                onDissolve={() => engineRef.current?.dissolveMeshEditVertices()}
+                onDeleteFaces={() => engineRef.current?.deleteSelectedMeshEditFaces()}
+                onMergeCoplanar={() => engineRef.current?.mergeCoplanarMeshEditFaces()}
+                onPushFaces={(offset) => engineRef.current?.pushMeshEditFaces(offset)}
+                onSelectAll={() => engineRef.current?.selectAllMeshEdit()}
+                onClearSelection={() => engineRef.current?.clearMeshEditSelection()}
+                onToggleXRay={() => engineRef.current?.toggleMeshEditXRay()}
+                onFocusTarget={() => engineRef.current?.focusMeshEditTarget()}
+                onChangeSnap={(v) => engineRef.current?.setSnap(v)}
+                onSetVertexCoord={(ax, val) =>
+                  engineRef.current?.setSelectedMeshVertexCoord(ax, val)
+                }
+                onToggleDrawEdge={() =>
+                  engineRef.current?.toggleMeshEditDrawEdge()
+                }
+                onCreateFace={() => engineRef.current?.createMeshEditFace()}
+                onConnectEdge={() => engineRef.current?.connectMeshEditEdge()}
+                onFillHoles={() => engineRef.current?.fillMeshEditHoles()}
+              />
+            )}
+
+          {!snapshot.playMode.active && (
+            <StickyNotesOverlay
+              notes={stickyNotes}
+              noteMode={snapshot.noteMode}
+              notesVisible={snapshot.notesVisible}
+              cameraMode={snapshot.cameraMode}
+              editingNoteId={editingNoteId}
+              onSetEditingNoteId={setEditingNoteId}
+              onSelectNote={(id) => engineRef.current?.selectNote(id)}
+              onFocusTarget={(id) => engineRef.current?.focusNoteTarget(id)}
+              onUpdateNoteText={(id, text) =>
+                engineRef.current?.updateStickyNote(id, { text })
+              }
+              onUpdateNoteColor={(id, color) =>
+                engineRef.current?.updateStickyNote(id, { color }, true)
+              }
+              onMoveNoteDelta={(id, dx, dy) =>
+                engineRef.current?.moveStickyNoteByScreenDelta(id, dx, dy)
+              }
+              onCommitNoteMove={() => engineRef.current?.commitStickyNoteMove()}
+              onMinimizeNote={(id) => engineRef.current?.setNoteMinimized(id, true)}
+              onDeleteNote={(id) => engineRef.current?.deleteStickyNote(id)}
+              onCancelNoteMode={() => engineRef.current?.cancelNoteMode()}
+            />
+          )}
+
+          {snapshot.playMode.active && (
+            <PlayOverlay
+              playMode={snapshot.playMode}
+              playAvatar={snapshot.playAvatar}
+              telemetry={playTelemetry}
+              soundSettings={snapshot.soundSettings}
+              inventoryOpen={playInventoryOpen}
+              onToggleInventory={() => setPlayInventoryOpen((prev) => !prev)}
+              onSelectInventoryItem={(id) =>
+                engineRef.current?.selectPlayInventoryItem(id)
+              }
+              onDropInventoryItem={(id) =>
+                engineRef.current?.dropPlayInventoryItem(id)
+              }
+              onStop={() => engineRef.current?.stopPlayMode()}
+              onTogglePause={() => engineRef.current?.togglePlayPause()}
+              onRestart={() => engineRef.current?.restartPlayMode()}
+              onSetPerspective={(p) => engineRef.current?.setPlayPerspective(p)}
+              onSetPlayAvatar={(patch) =>
+                engineRef.current?.setPlayAvatarConfig(patch)
+              }
+              onImportCustomPlayAvatar={(files) =>
+                engineRef.current?.importCustomPlayAvatar(files)
+              }
+              onSetSoundSettings={(patch) =>
+                engineRef.current?.setSoundSettings(patch)
+              }
+              onToggleSoundMute={() => engineRef.current?.toggleSoundMuted()}
+              onJump={() => engineRef.current?.triggerPlayJump()}
+              onPush={() => engineRef.current?.triggerPlayPush()}
+              onInteract={() => engineRef.current?.triggerPlayInteract()}
+              onAdvanceDialogue={() => engineRef.current?.advancePlayDialogue()}
+              onChooseDialogueOption={(choiceId) =>
+                engineRef.current?.choosePlayDialogueOption(choiceId)
+              }
+              onExecuteNpcTrade={(triggerId) =>
+                engineRef.current?.executePlayNpcTrade(triggerId)
+              }
+              onBuyNpcShopItem={(triggerId, itemId) =>
+                engineRef.current?.buyPlayNpcShopItem(triggerId, itemId)
+              }
+              onCloseDialogue={() => engineRef.current?.closePlayDialogue()}
+              onMoveKey={(key, pressed) => engineRef.current?.setMoveKey(key, pressed)}
+              onSkipIntro={() => engineRef.current?.skipPlayIntro()}
+              onAdvanceIntro={() => engineRef.current?.advancePlayIntro()}
+              onToggleIntroPause={() => engineRef.current?.togglePlayIntroPause()}
+              onToggleBuildMode={() => engineRef.current?.togglePlayBuildMode()}
+              onSelectBuilding={(id) => engineRef.current?.selectPlayBuilding(id)}
+              onRotateBuilding={() => engineRef.current?.rotatePlayBuilding(45)}
+              onOpenOrderMenu={(scope, unitId) =>
+                engineRef.current?.openPlayRtsOrderMenu(scope, unitId)
+              }
+              onCloseOrderMenu={() => engineRef.current?.closePlayRtsOrderMenu()}
+              onIssueOrder={(order) => engineRef.current?.issuePlayRtsOrder(order)}
+              onCloseTraining={() => engineRef.current?.closePlayRtsTraining()}
+              onQueueTraining={(buildingIndex, unitKind) =>
+                engineRef.current?.queuePlayRtsUnitTraining(buildingIndex, unitKind)
+              }
+              onCancelTraining={(buildingIndex, queueId) =>
+                engineRef.current?.cancelPlayRtsUnitTraining(buildingIndex, queueId)
+              }
+            />
+          )}
         </main>
 
-        {panelsOpen && (
+        {panelsOpen && !snapshot.playMode.active && (
           <RightPanel
             snapshot={snapshot}
             onClearSelection={() => {
@@ -1118,6 +1800,19 @@ function ConstructorApp() {
             onUpdateObjMaterial={(patch) =>
               engineRef.current?.updateSelectedMaterial(patch)
             }
+            onApplyPbrPreset={(preset, skinTone) =>
+              engineRef.current?.applyPbrPreset(preset, skinTone)
+            }
+            onUpdateObjPbr={(patch) =>
+              engineRef.current?.updateSelectedPbr(patch)
+            }
+            onUploadPbrMap={(slot, file) =>
+              engineRef.current?.uploadSelectedPbrMap(slot, file)
+            }
+            onSetPbrMapId={(slot, imgId) =>
+              engineRef.current?.setSelectedPbrMapId(slot, imgId)
+            }
+            onClearObjPbr={() => engineRef.current?.clearSelectedPbr()}
             onToggleObjectShowDims={(uid, show) =>
               engineRef.current?.setObjectShowDims(uid, show)
             }
@@ -1125,6 +1820,61 @@ function ConstructorApp() {
             onSetObjSunRay={(en) => engineRef.current?.setSelectedSunRay(en)}
             onToggleLock={() => engineRef.current?.toggleSelectedLock()}
             onSetObjCollision={(col) => engineRef.current?.setSelectedCollision(col)}
+            onSetObjDynamic={(dyn) => engineRef.current?.setSelectedDynamic(dyn)}
+            onSetObjClimbable={(climbable) =>
+              engineRef.current?.setSelectedClimbable(climbable)
+            }
+            onSetObjHazard={(hazard) => engineRef.current?.setSelectedHazard(hazard)}
+            onUpdateObjPhysics={(patch) =>
+              engineRef.current?.setSelectedPhysics(patch)
+            }
+            onSetObjTriggerZone={(en) =>
+              engineRef.current?.setSelectedTriggerZone(en)
+            }
+            onSetObjTriggers={(rules) =>
+              engineRef.current?.setSelectedTriggers(rules)
+            }
+            onSetObjCollectible={(cfg) =>
+              engineRef.current?.setSelectedCollectible(cfg)
+            }
+            onSetObjVehicle={(cfg) =>
+              engineRef.current?.setSelectedVehicle(cfg)
+            }
+            onSetObjNpc={(cfg) => engineRef.current?.setSelectedNpc(cfg)}
+            onUpdateObjResourceNode={(patch) =>
+              engineRef.current?.updateSelectedResourceNode(patch)
+            }
+            onClearObjResourceNode={() =>
+              engineRef.current?.clearSelectedResourceNode()
+            }
+            onAddNpcWaypointHere={() => engineRef.current?.addNpcWaypointHere()}
+            onToggleNpcPlaceWaypoint={(uid) =>
+              engineRef.current?.togglePlaceNpcWaypoint(uid)
+            }
+            onToggleNpcPreview={(uid) =>
+              engineRef.current?.toggleNpcPreview(uid)
+            }
+            onReplaceObjCollectibleMesh={(files) => {
+              void engineRef.current?.replaceSelectedWithObjFiles(files);
+            }}
+            onSetObjMotionPreset={(presetId) =>
+              engineRef.current?.setSelectedMotionPreset(presetId)
+            }
+            onSetObjMotion={(motion) =>
+              engineRef.current?.setSelectedMotion(motion)
+            }
+            onCaptureObjMotionKeyframe={(slotId) =>
+              engineRef.current?.captureObjMotionKeyframe(slotId)
+            }
+            onGoToObjMotionKeyframe={(kfId) =>
+              engineRef.current?.goToObjMotionKeyframe(kfId)
+            }
+            onDeleteObjMotionKeyframe={(kfId) =>
+              engineRef.current?.deleteObjMotionKeyframe(kfId)
+            }
+            onToggleObjMotionPreview={(uid) =>
+              engineRef.current?.toggleObjMotionPreview(uid)
+            }
             onPlaceOnFloor={() => engineRef.current?.apoyarEnPiso()}
             onDuplicate={() => engineRef.current?.duplicateSelectedObject()}
             onDelete={() => engineRef.current?.deleteActive()}
@@ -1166,6 +1916,11 @@ function ConstructorApp() {
               engineRef.current?.updateGroupAppearance(patch)
             }
             onSetGroupCollision={(col) => engineRef.current?.setGroupCollision(col)}
+            onSetGroupDynamic={(dyn) => engineRef.current?.setGroupDynamic(dyn)}
+            onSetGroupClimbable={(climbable) =>
+              engineRef.current?.setGroupClimbable(climbable)
+            }
+            onSetGroupHazard={(hazard) => engineRef.current?.setGroupHazard(hazard)}
             onSetGroupShadow={(en) => engineRef.current?.setGroupShadow(en)}
             onSetGroupSunRay={(en) => engineRef.current?.setGroupSunRay(en)}
             onToggleGroupLock={() => engineRef.current?.toggleGroupLock()}
@@ -1173,6 +1928,39 @@ function ConstructorApp() {
             onPlaceGroupOnFloor={() => engineRef.current?.apoyarGrupoEnPiso()}
             onDeleteGroup={() => engineRef.current?.deleteSelectedGroup()}
             onUngroup={() => engineRef.current?.desagrupar()}
+            onSetGroupTriggerZone={(en) =>
+              engineRef.current?.setGroupTriggerZone(en)
+            }
+            onSetGroupTriggers={(rules) =>
+              engineRef.current?.setGroupTriggers(rules)
+            }
+            onSetGroupCollectible={(cfg) =>
+              engineRef.current?.setGroupCollectible(cfg)
+            }
+            onSetGroupVehicle={(cfg) =>
+              engineRef.current?.setGroupVehicle(cfg)
+            }
+            onSetGroupMotionPreset={(presetId) =>
+              engineRef.current?.setGroupMotionPreset(presetId)
+            }
+            onSetGroupMotion={(motion) =>
+              engineRef.current?.setGroupMotion(motion)
+            }
+            onCaptureGroupMotionKeyframe={(slotId) =>
+              engineRef.current?.captureGroupMotionKeyframe(slotId)
+            }
+            onGoToGroupMotionKeyframe={(kfId) =>
+              engineRef.current?.goToGroupMotionKeyframe(kfId)
+            }
+            onDeleteGroupMotionKeyframe={(kfId) =>
+              engineRef.current?.deleteGroupMotionKeyframe(kfId)
+            }
+            onToggleGroupMotionPreview={(gid) =>
+              engineRef.current?.toggleGroupMotionPreview(gid)
+            }
+            onSelectGroupById={(gid) =>
+              engineRef.current?.selectGroupById(gid)
+            }
             onUpdateMarkedPos={(ax, v) => engineRef.current?.updateMarkedPos(ax, v)}
             onUpdateMarkedSize={(ax, v) => engineRef.current?.updateMarkedSize(ax, v)}
             onScaleMarkedPercent={(pct, resetAfter) =>
@@ -1183,6 +1971,13 @@ function ConstructorApp() {
               engineRef.current?.updateMarkedAppearance(patch)
             }
             onSetMarkedCollision={(col) => engineRef.current?.setMarkedCollision(col)}
+            onSetMarkedDynamic={(dyn) => engineRef.current?.setMarkedDynamic(dyn)}
+            onSetMarkedClimbable={(climbable) =>
+              engineRef.current?.setMarkedClimbable(climbable)
+            }
+            onSetMarkedHazard={(hazard) =>
+              engineRef.current?.setMarkedHazard(hazard)
+            }
             onSetMarkedShadow={(en) => engineRef.current?.setMarkedShadow(en)}
             onSetMarkedSunRay={(en) => engineRef.current?.setMarkedSunRay(en)}
             onChangeSunElevation={(deg, commit) =>
@@ -1270,6 +2065,17 @@ function ConstructorApp() {
             onSeekKeyframes={(progress) =>
               engineRef.current?.seekKeyframeAnimation(progress)
             }
+            onSetKeyframeSubtitle={(id, subtitle) =>
+              engineRef.current?.setKeyframeSubtitle(id, subtitle)
+            }
+            onSetKeyframeItemDuration={(id, sec) =>
+              engineRef.current?.setKeyframeItemDuration(id, sec)
+            }
+            onSetIntroEnabled={(enabled) =>
+              engineRef.current?.setIntroEnabled(enabled)
+            }
+            onSetIntroTitle={(title) => engineRef.current?.setIntroTitle(title)}
+            onPreviewIntro={() => engineRef.current?.previewPlayIntro()}
             onEnterMeshEdit={(uid) => engineRef.current?.enterMeshEditMode(uid)}
             onExitMeshEdit={(commit) => engineRef.current?.exitMeshEditMode(commit)}
             onSetMeshEditSubMode={(mode) =>
@@ -1282,6 +2088,9 @@ function ConstructorApp() {
               engineRef.current?.subdivideMeshEditSelection(cuts ?? 1)
             }
             onDissolveMeshEdit={() => engineRef.current?.dissolveMeshEditVertices()}
+            onDeleteMeshEditFaces={() =>
+              engineRef.current?.deleteSelectedMeshEditFaces()
+            }
             onMergeCoplanarMeshEdit={() =>
               engineRef.current?.mergeCoplanarMeshEditFaces()
             }
@@ -1292,9 +2101,43 @@ function ConstructorApp() {
             onClearMeshEditSelection={() =>
               engineRef.current?.clearMeshEditSelection()
             }
+            onToggleMeshEditDrawEdge={() =>
+              engineRef.current?.toggleMeshEditDrawEdge()
+            }
+            onCreateMeshEditFace={() =>
+              engineRef.current?.createMeshEditFace()
+            }
+            onConnectMeshEditEdge={() =>
+              engineRef.current?.connectMeshEditEdge()
+            }
+            onFillMeshEditHoles={() => engineRef.current?.fillMeshEditHoles()}
           />
         )}
       </div>
+
+      {snapshot.workspaceMode === '3d' && !snapshot.playMode.active && (
+        <LevelBar
+          levels={snapshot.levels}
+          activeLevelIndex={snapshot.activeLevelIndex}
+          onSelectLevel={(idx) => engineRef.current?.switchLevel(idx)}
+          onAddLevel={() => engineRef.current?.addLevel()}
+          onDuplicateLevel={(idx) => engineRef.current?.duplicateLevel(idx)}
+          onRenameLevel={(idx, name) => engineRef.current?.renameLevel(idx, name)}
+          onDeleteLevel={(idx) => engineRef.current?.deleteLevel(idx)}
+          onMoveLevel={(idx, dir) => engineRef.current?.moveLevel(idx, dir)}
+          onPlayFromStart={() => engineRef.current?.startPlayMode(0)}
+          onPlayFromLevel={(idx) => engineRef.current?.startPlayMode(idx)}
+          onPlayFromCamera={() =>
+            engineRef.current?.startPlayMode(snapshot.activeLevelIndex, {
+              fromCamera: true,
+            })
+          }
+          rulesCount={globalRulesCount}
+          onOpenRules={() => setGlobalRulesOpen(true)}
+          logicCount={snapshot.logicGraphs?.length ?? 0}
+          onOpenLogic={() => setLogicEditorOpen(true)}
+        />
+      )}
 
       {snapshot.workspaceMode === '2d' && (
         <SheetBar
@@ -1369,6 +2212,115 @@ function ConstructorApp() {
           shortcuts={shortcuts}
           onSave={handleSaveShortcuts}
           onClose={closeShortcuts}
+        />
+      )}
+
+      {globalRulesOpen && (
+        <GlobalRulesModal
+          snapshot={snapshot}
+          onClose={() => setGlobalRulesOpen(false)}
+          onSelectObjectByUid={(uid) => engineRef.current?.selectByUid(uid)}
+          onSelectGroupById={(gid) => engineRef.current?.selectGroupById(gid)}
+          onSetObjectTriggerZone={(uid, en) =>
+            engineRef.current?.setObjectTriggerZoneByUid(uid, en)
+          }
+          onSetObjectTriggers={(uid, rules) =>
+            engineRef.current?.setObjectTriggersByUid(uid, rules)
+          }
+          onSetObjectNpc={(uid, cfg) =>
+            engineRef.current?.setObjectNpcByUid(uid, cfg)
+          }
+          onAddNpcWaypointHere={(uid) => {
+            engineRef.current?.selectByUid(uid);
+            engineRef.current?.addNpcWaypointHere();
+          }}
+          onToggleNpcPlaceWaypoint={(uid) => {
+            engineRef.current?.selectByUid(uid);
+            engineRef.current?.togglePlaceNpcWaypoint(uid);
+          }}
+          onToggleNpcPreview={(uid) => {
+            engineRef.current?.selectByUid(uid);
+            engineRef.current?.toggleNpcPreview(uid);
+          }}
+          onSetObjectCollectible={(uid, cfg) =>
+            engineRef.current?.setObjectCollectibleByUid(uid, cfg)
+          }
+          onSetObjectMotionPreset={(uid, presetId) =>
+            engineRef.current?.setObjectMotionPresetByUid(uid, presetId)
+          }
+          onSetObjectMotion={(uid, m) =>
+            engineRef.current?.setObjectMotionByUid(uid, m)
+          }
+          onCaptureObjMotionKeyframe={(uid, slotId) => {
+            engineRef.current?.selectByUid(uid);
+            engineRef.current?.captureObjMotionKeyframe(slotId);
+          }}
+          onGoToObjMotionKeyframe={(uid, kfId) => {
+            engineRef.current?.selectByUid(uid);
+            engineRef.current?.goToObjMotionKeyframe(kfId);
+          }}
+          onDeleteObjMotionKeyframe={(uid, kfId) => {
+            engineRef.current?.selectByUid(uid);
+            engineRef.current?.deleteObjMotionKeyframe(kfId);
+          }}
+          onToggleObjMotionPreview={(uid) =>
+            engineRef.current?.toggleObjMotionPreview(uid)
+          }
+          onSetGroupTriggerZone={(gid, en) =>
+            engineRef.current?.setGroupTriggerZoneById(gid, en)
+          }
+          onSetGroupTriggers={(gid, rules) =>
+            engineRef.current?.setGroupTriggersById(gid, rules)
+          }
+          onSetGroupCollectible={(gid, cfg) =>
+            engineRef.current?.setGroupCollectibleById(gid, cfg)
+          }
+          onSetGroupMotionPreset={(gid, presetId) =>
+            engineRef.current?.setGroupMotionPresetById(gid, presetId)
+          }
+          onSetGroupMotion={(gid, m) =>
+            engineRef.current?.setGroupMotionById(gid, m)
+          }
+          onCaptureGroupMotionKeyframe={(gid, slotId) => {
+            engineRef.current?.selectGroupById(gid);
+            engineRef.current?.captureGroupMotionKeyframe(slotId);
+          }}
+          onGoToGroupMotionKeyframe={(gid, kfId) => {
+            engineRef.current?.selectGroupById(gid);
+            engineRef.current?.goToGroupMotionKeyframe(kfId);
+          }}
+          onDeleteGroupMotionKeyframe={(gid, kfId) => {
+            engineRef.current?.selectGroupById(gid);
+            engineRef.current?.deleteGroupMotionKeyframe(kfId);
+          }}
+          onToggleGroupMotionPreview={(gid) =>
+            engineRef.current?.toggleGroupMotionPreview(gid)
+          }
+          onSetPlayHud={(patch) => engineRef.current?.setPlayHud(patch)}
+          onAddPlayVariable={() => engineRef.current?.addPlayVariable()}
+          onUpdatePlayVariable={(id, patch) =>
+            engineRef.current?.updatePlayVariable(id, patch)
+          }
+          onRemovePlayVariable={(id) =>
+            engineRef.current?.removePlayVariable(id)
+          }
+          onAddPlayQuest={() => engineRef.current?.addPlayQuest()}
+          onUpdatePlayQuest={(id, patch) =>
+            engineRef.current?.updatePlayQuest(id, patch)
+          }
+          onRemovePlayQuest={(id) => engineRef.current?.removePlayQuest(id)}
+        />
+      )}
+
+      {logicEditorOpen && (
+        <LogicEditorModal
+          open={logicEditorOpen}
+          graphs={snapshot.logicGraphs ?? []}
+          objects={snapshot.objects}
+          variables={snapshot.playHud.variables}
+          keyframes={snapshot.keyframes}
+          onSave={(graphs) => engineRef.current?.setLogicGraphs(graphs)}
+          onClose={() => setLogicEditorOpen(false)}
         />
       )}
 
@@ -1464,7 +2416,11 @@ function ConstructorApp() {
         />
       )}
 
-      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      <ToastContainer
+        toasts={toasts}
+        onDismiss={dismissToast}
+        playModeActive={snapshot.playMode.active}
+      />
     </div>
   );
 }

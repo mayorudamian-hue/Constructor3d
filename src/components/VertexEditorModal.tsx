@@ -42,6 +42,7 @@ import {
   describeFaceFacing,
   dissolvePolyhedronVertices,
   ensurePlanarFaces,
+  ensurePlanarFacesWithFaceIndex,
   mergeCoplanarFacePolygons,
   polyhedronFromBox,
   polyhedronFromCone,
@@ -310,7 +311,7 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
   const [hasKnifeStart, setHasKnifeStart] = useState(false);
   const [gridCols, setGridCols] = useState(2);
   const [gridRows, setGridRows] = useState(2);
-  const [selectedPartIdx, setSelectedPartIdx] = useState(0);
+  const [rawSelectedPartIdx, setSelectedPartIdx] = useState(0);
   const [distinctColors, setDistinctColors] = useState(true);
   const [hasExtracted, setHasExtracted] = useState(false);
 
@@ -341,8 +342,7 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
   selectedEdgesRef.current = selectedEdges;
   const cutsRef = useRef(cuts);
   cutsRef.current = cuts;
-  const selectedPartIdxRef = useRef(selectedPartIdx);
-  selectedPartIdxRef.current = selectedPartIdx;
+  const selectedPartIdxRef = useRef(0);
   const activeFaceIdxRef = useRef(activeFaceIdx);
   activeFaceIdxRef.current = activeFaceIdx;
   const isSolid3DRef = useRef(isSolid3D);
@@ -385,12 +385,11 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
   }, [use3DBisect, cuts, activeFaceIdx, polyVersion]);
 
   const activePartCount = use3DBisect ? slicedSolids.length : splitParts.length;
-
-  useEffect(() => {
-    if (activePartCount > 0 && selectedPartIdx >= activePartCount) {
-      setSelectedPartIdx(0);
-    }
-  }, [activePartCount, selectedPartIdx]);
+  const selectedPartIdx =
+    activePartCount > 0 && rawSelectedPartIdx >= activePartCount
+      ? 0
+      : rawSelectedPartIdx;
+  selectedPartIdxRef.current = selectedPartIdx;
 
   const canExtractSelected = useMemo(() => {
     if (use3DBisect) return slicedSolids.length >= 2;
@@ -971,15 +970,20 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
     (faceIdx: number) => {
       if (!polyRef.current) return;
       if (faceIdx < 0 || faceIdx >= polyRef.current.faces.length) return;
+      let targetIdx = faceIdx;
       if (polyDeformedRef.current) {
-        polyRef.current = ensurePlanarFaces(polyRef.current);
+        const mapped = ensurePlanarFacesWithFaceIndex(polyRef.current, faceIdx);
+        polyRef.current = mapped.poly;
+        targetIdx = mapped.faceIdx;
         setPolyVersion((pv) => pv + 1);
-        if (faceIdx >= polyRef.current.faces.length) faceIdx = 0;
       }
-      loadFaceInto2D(faceIdx, true);
+      loadFaceInto2D(targetIdx, true);
     },
     [loadFaceInto2D]
   );
+
+  const syncCoordInputsRef = useRef(syncCoordInputs);
+  syncCoordInputsRef.current = syncCoordInputs;
 
   useEffect(() => {
     const o = engine.getObjectByUid(uid);
@@ -1113,7 +1117,7 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
       setActiveFaceIdx(safeFaceIdx);
       activeFaceIdxRef.current = safeFaceIdx;
       setVertices(pts2d.map((p) => [...p] as Vec2));
-      syncCoordInputs(pts2d, null);
+      syncCoordInputsRef.current(pts2d, null);
     } else {
       polyRef.current = null;
       faceBasisRef.current = null;
@@ -1123,7 +1127,7 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
       const vInit: Vec2[] = basePts.map((a) => [a[0] * o.d.x, a[1] * o.d.y]);
       vRef.current = vInit;
       setVertices(vInit.map((p) => [...p] as Vec2));
-      syncCoordInputs(vInit, null);
+      syncCoordInputsRef.current(vInit, null);
     }
 
     setSelectedIndices([0]);
@@ -1133,9 +1137,15 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
     requestAnimationFrame(() => fitViewRef.current());
 
     return () => {
+      dragMultiRef.current = null;
+      dragImgRef.current = null;
+      panRef.current = null;
+      knifeStartRef.current = null;
+      activeSnapRef.current = null;
+      hoverEdgeRef.current = null;
       engine.setModalPaused(false);
     };
-  }, [engine, syncCoordInputs, uid]);
+  }, [engine, uid]);
 
   useEffect(() => {
     draw();
@@ -1198,6 +1208,10 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
   }, [engine, hasExtracted]);
 
   const removeSelectedVertsRef = useRef<() => void>(() => {});
+  const drawRef = useRef(draw);
+  drawRef.current = draw;
+  const handleCancelRef = useRef(handleCancel);
+  handleCancelRef.current = handleCancel;
 
   useEffect(() => {
     const isTypingTarget = (target: EventTarget | null) => {
@@ -1212,10 +1226,10 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
         if (knifeStartRef.current) {
           knifeStartRef.current = null;
           setHasKnifeStart(false);
-          draw();
+          drawRef.current();
           return;
         }
-        handleCancel();
+        handleCancelRef.current();
         return;
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && !isTypingTarget(e.target)) {
@@ -1225,7 +1239,7 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
           if (knifeStartRef.current) {
             knifeStartRef.current = null;
             setHasKnifeStart(false);
-            draw();
+            drawRef.current();
           } else if (cutsRef.current.length > 0) {
             setCuts((prev) => prev.slice(0, -1));
           }
@@ -1236,7 +1250,7 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [draw, handleCancel]);
+  }, []);
 
   const findKnifeSnap = (
     mx: number,
@@ -1377,9 +1391,9 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
         best = i;
       }
     });
-    if (best >= 0) {
+    if (best >= 0 && best < v.length && v[best]) {
       const multiKey = e.ctrlKey || e.metaKey || e.shiftKey;
-      const curSel = selectedIndicesRef.current;
+      const curSel = selectedIndicesRef.current.filter((idx) => idx >= 0 && idx < v.length);
       let nextSel = curSel;
       let collapseOnClick: number | null = null;
 
@@ -1410,17 +1424,19 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
       dragMultiRef.current = {
         anchorIdx: best,
         anchorStart: [v[best][0], v[best][1]],
-        items: nextSel.map((idx) => {
-          const vi = faceIndices ? faceIndices[idx] : undefined;
-          const s3 =
-            poly && vi !== undefined ? ([...poly.verts[vi]] as Vec3Tuple) : undefined;
-          return {
-            idx,
-            start: [v[idx][0], v[idx][1]],
-            vertIdx: vi,
-            start3D: s3,
-          };
-        }),
+        items: nextSel
+          .filter((idx) => idx >= 0 && idx < v.length && !!v[idx])
+          .map((idx) => {
+            const vi = faceIndices ? faceIndices[idx] : undefined;
+            const v3 = poly && vi !== undefined ? poly.verts[vi] : undefined;
+            const s3 = v3 ? ([...v3] as Vec3Tuple) : undefined;
+            return {
+              idx,
+              start: [v[idx][0], v[idx][1]],
+              vertIdx: v3 ? vi : undefined,
+              start3D: s3,
+            };
+          }),
         startScreenX: e.clientX,
         startScreenY: e.clientY,
         moved: false,
@@ -1435,67 +1451,84 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
     let midIdx = -1;
     v.forEach((a, i) => {
       const b = v[(i + 1) % v.length];
+      if (!a || !b) return;
       const d = Math.hypot(X((a[0] + b[0]) / 2) - px, Y((a[1] + b[1]) / 2) - py);
       if (d < bd) {
         bd = d;
         midIdx = i;
       }
     });
-    if (midIdx >= 0) {
+    if (midIdx >= 0 && midIdx < v.length && v.length >= 2) {
       const a = v[midIdx];
       const b = v[(midIdx + 1) % v.length];
+      if (!a || !b) return;
       const inserted: Vec2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 
       if (editingFaceDirectlyIn3D() && polyRef.current && faceBasisRef.current) {
-        const basis = faceBasisRef.current;
-        const fIndices = polyRef.current.faces[activeFaceIdxRef.current].indices;
-        const vA = polyRef.current.verts[fIndices[midIdx]];
-        const vB = polyRef.current.verts[fIndices[(midIdx + 1) % fIndices.length]];
+        const curPoly = polyRef.current;
+        const curFaceIdx = clamp(
+          activeFaceIdxRef.current,
+          0,
+          Math.max(0, curPoly.faces.length - 1)
+        );
+        const curFace = curPoly.faces[curFaceIdx];
+        if (!curFace || curFace.indices.length !== v.length || curFace.indices.length < 2) {
+          if (curPoly.faces.length > 0) loadFaceInto2D(curFaceIdx, false);
+          return;
+        }
+        const fIndices = curFace.indices;
+        const idxA = fIndices[midIdx];
+        const idxB = fIndices[(midIdx + 1) % fIndices.length];
+        const vA = idxA !== undefined ? curPoly.verts[idxA] : undefined;
+        const vB = idxB !== undefined ? curPoly.verts[idxB] : undefined;
+        if (!vA || !vB) {
+          loadFaceInto2D(curFaceIdx, false);
+          return;
+        }
         const mid3D: Vec3Tuple = [
           (vA[0] + vB[0]) * 0.5,
           (vA[1] + vB[1]) * 0.5,
           (vA[2] + vB[2]) * 0.5,
         ];
-        const res = splitPolyFaceEdge(
-          polyRef.current,
-          activeFaceIdxRef.current,
-          midIdx,
-          mid3D
-        );
+        const res = splitPolyFaceEdge(curPoly, curFaceIdx, midIdx, mid3D);
         polyRef.current = res.poly;
-        const { pts2d, basis: nextBasis } = projectFaceTo2D(
-          res.poly,
-          activeFaceIdxRef.current
-        );
+        const { pts2d, basis: nextBasis } = projectFaceTo2D(res.poly, curFaceIdx);
         faceBasisRef.current = nextBasis;
         vRef.current = pts2d;
-        const newLocalIdx = res.poly.faces[activeFaceIdxRef.current].indices.indexOf(
-          res.newVertIdx
-        );
-        const selIdx = newLocalIdx >= 0 ? newLocalIdx : midIdx + 1;
-        setSelectedIndices([selIdx]);
-        selectedIndicesRef.current = [selIdx];
+        activeFaceIdxRef.current = curFaceIdx;
+        const updatedFace = res.poly.faces[curFaceIdx];
+        const newLocalIdx = updatedFace ? updatedFace.indices.indexOf(res.newVertIdx) : -1;
+        const selIdx =
+          newLocalIdx >= 0 && newLocalIdx < pts2d.length
+            ? newLocalIdx
+            : Math.min(midIdx + 1, Math.max(0, pts2d.length - 1));
+        const anchorPt = pts2d[selIdx];
+        const vert3D = res.poly.verts[res.newVertIdx];
+        setSelectedIndices(anchorPt ? [selIdx] : []);
+        selectedIndicesRef.current = anchorPt ? [selIdx] : [];
         setSelectedEdges([]);
-        dragMultiRef.current = {
-          anchorIdx: selIdx,
-          anchorStart: [...pts2d[selIdx]],
-          items: [
-            {
-              idx: selIdx,
-              start: [...pts2d[selIdx]],
-              vertIdx: res.newVertIdx,
-              start3D: [...res.poly.verts[res.newVertIdx]] as Vec3Tuple,
-            },
-          ],
-          startScreenX: e.clientX,
-          startScreenY: e.clientY,
-          moved: true,
-          collapseToIdxOnClick: null,
-        };
+        dragMultiRef.current =
+          anchorPt && vert3D
+            ? {
+                anchorIdx: selIdx,
+                anchorStart: [anchorPt[0], anchorPt[1]],
+                items: [
+                  {
+                    idx: selIdx,
+                    start: [anchorPt[0], anchorPt[1]],
+                    vertIdx: res.newVertIdx,
+                    start3D: [...vert3D] as Vec3Tuple,
+                  },
+                ],
+                startScreenX: e.clientX,
+                startScreenY: e.clientY,
+                moved: true,
+                collapseToIdxOnClick: null,
+              }
+            : null;
         setVertices(pts2d.map((p) => [...p] as Vec2));
         syncCoordInputs(pts2d, null);
         applyPolyhedronChanges();
-        void basis;
         draw();
         return;
       }
@@ -1655,11 +1688,17 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
       if (editingFaceDirectlyIn3D() && polyRef.current && faceBasisRef.current) {
         const basis = faceBasisRef.current;
         for (const item of dm.items) {
+          if (item.idx < 0 || item.idx >= vRef.current.length) continue;
           vRef.current[item.idx] = [
             +(item.start[0] + dx).toFixed(6),
             +(item.start[1] + dy).toFixed(6),
           ];
-          if (item.vertIdx !== undefined && item.start3D) {
+          if (
+            item.vertIdx !== undefined &&
+            item.start3D &&
+            item.vertIdx >= 0 &&
+            item.vertIdx < polyRef.current.verts.length
+          ) {
             polyRef.current.verts[item.vertIdx] = [
               +(
                 item.start3D[0] +
@@ -1687,6 +1726,7 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
       }
 
       for (const item of dm.items) {
+        if (item.idx < 0 || item.idx >= vRef.current.length) continue;
         vRef.current[item.idx] = [
           +(item.start[0] + dx).toFixed(6),
           +(item.start[1] + dy).toFixed(6),
@@ -1747,9 +1787,46 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
       editingFaceDirectlyIn3D() &&
       polyRef.current
     ) {
-      // Ensure adjacent twisted quads become strictly planar faces after drag finishes
-      polyRef.current = ensurePlanarFaces(polyRef.current);
-      setPolyVersion((pv) => pv + 1);
+      // Ensure adjacent twisted quads become strictly planar faces after drag finishes,
+      // and resynchronize the 2D projection, vertex indices, and activeFaceIdx.
+      const prevPoly = polyRef.current;
+      const prevFace = prevPoly.faces[activeFaceIdxRef.current];
+      const prevSelVertIds = prevFace
+        ? selectedIndicesRef.current
+            .map((i) => prevFace.indices[i])
+            .filter((vi): vi is number => vi !== undefined)
+        : [];
+      const { poly: planarPoly, faceIdx: nextFaceIdx } = ensurePlanarFacesWithFaceIndex(
+        prevPoly,
+        activeFaceIdxRef.current
+      );
+      const changedTopology =
+        planarPoly.faces.length !== prevPoly.faces.length ||
+        nextFaceIdx !== activeFaceIdxRef.current ||
+        planarPoly.faces[nextFaceIdx]?.indices.length !== vRef.current.length;
+      polyRef.current = planarPoly;
+      if (changedTopology && planarPoly.faces[nextFaceIdx]) {
+        const { pts2d, basis } = projectFaceTo2D(planarPoly, nextFaceIdx);
+        faceBasisRef.current = basis;
+        vRef.current = pts2d;
+        activeFaceIdxRef.current = nextFaceIdx;
+        setActiveFaceIdx(nextFaceIdx);
+        setVertices(pts2d.map((p) => [...p] as Vec2));
+        const nextFace = planarPoly.faces[nextFaceIdx];
+        const preservedSel = prevSelVertIds
+          .map((vi) => nextFace.indices.indexOf(vi))
+          .filter((li) => li >= 0);
+        const nextSel = preservedSel.length ? preservedSel : pts2d.length ? [0] : [];
+        setSelectedIndices(nextSel);
+        selectedIndicesRef.current = nextSel;
+        setSelectedEdges([]);
+        selectedEdgesRef.current = [];
+        syncCoordInputs(pts2d, null);
+        applyPolyhedronChanges();
+        draw();
+      } else {
+        setPolyVersion((pv) => pv + 1);
+      }
     }
 
     if (
@@ -1848,29 +1925,34 @@ export const VertexEditorModal: React.FC<VertexEditorModalProps> = ({
         i === idx ? (axis === 0 ? [raw, row[1]] : [row[0], raw]) : row
       )
     );
+    const pt = vRef.current[idx];
+    if (!pt) return;
     const val = num(raw);
     if (!Number.isFinite(val)) return;
     const targetVal = val / unitMulRef.current;
-    const oldVal = vRef.current[idx][axis];
+    const oldVal = pt[axis];
     const delta = targetVal - oldVal;
-    vRef.current[idx][axis] = targetVal;
+    pt[axis] = targetVal;
     setSelectedIndices([idx]);
     selectedIndicesRef.current = [idx];
 
     if (editingFaceDirectlyIn3D() && polyRef.current && faceBasisRef.current) {
       const basis = faceBasisRef.current;
-      const vertIdx = polyRef.current.faces[activeFaceIdx].indices[idx];
-      const p3 = polyRef.current.verts[vertIdx];
-      const dir = axis === 0 ? basis.uAxis : basis.vAxis;
-      polyRef.current.verts[vertIdx] = [
-        +(p3[0] + delta * dir.x).toFixed(6),
-        +(p3[1] + delta * dir.y).toFixed(6),
-        +(p3[2] + delta * dir.z).toFixed(6),
-      ];
-      setVertices(vRef.current.map((p) => [...p] as Vec2));
-      applyPolyhedronChanges();
-      draw();
-      return;
+      const face = polyRef.current.faces[activeFaceIdxRef.current];
+      const vertIdx = face?.indices[idx];
+      const p3 = vertIdx !== undefined ? polyRef.current.verts[vertIdx] : undefined;
+      if (face && vertIdx !== undefined && p3) {
+        const dir = axis === 0 ? basis.uAxis : basis.vAxis;
+        polyRef.current.verts[vertIdx] = [
+          +(p3[0] + delta * dir.x).toFixed(6),
+          +(p3[1] + delta * dir.y).toFixed(6),
+          +(p3[2] + delta * dir.z).toFixed(6),
+        ];
+        setVertices(vRef.current.map((p) => [...p] as Vec2));
+        applyPolyhedronChanges();
+        draw();
+        return;
+      }
     }
 
     setVertices(vRef.current.map((p) => [...p] as Vec2));

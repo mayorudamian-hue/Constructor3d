@@ -190,3 +190,148 @@ export function measureTextMeters(t: TextConfig): { w: number; h: number } {
     h: lines.length * 1.2 * t.h,
   };
 }
+
+let cachedWaterCanvas: HTMLCanvasElement | null = null;
+let cachedLavaCanvases: {
+  colorCanvas: HTMLCanvasElement;
+  emissiveCanvas: HTMLCanvasElement;
+} | null = null;
+
+/**
+ * Generates a seamless 256x256 tileable caustic/ripple canvas for Water.
+ * Neutral cool-white values let `material.color` tint the water cleanly.
+ */
+export function getWaterSurfaceCanvas(): HTMLCanvasElement {
+  if (cachedWaterCanvas) return cachedWaterCanvas;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const TAU = Math.PI * 2;
+
+  for (let y = 0; y < size; y++) {
+    const v = (y / size) * TAU;
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * TAU;
+      // Seamless multi-wave interference caustics
+      const w1 = Math.sin(u * 2 + Math.sin(v * 2) * 0.9);
+      const w2 = Math.cos(v * 3 - Math.sin(u * 2 + v) * 0.8);
+      const w3 = Math.sin((u + v) * 4 + Math.cos(u * 3 - v * 2) * 0.65);
+      const w4 = Math.cos((u - v) * 3 + Math.sin(v * 4) * 0.5);
+      const ridge = 1 - Math.abs(w1 + w2 * 0.8 + w3 * 0.55) / 2.35;
+      const caustic = Math.pow(Math.max(0, ridge), 3.2);
+      const swell = 0.5 + 0.5 * (w1 * 0.4 + w4 * 0.6);
+
+      const r = Math.round(145 + swell * 45 + caustic * 65);
+      const g = Math.round(205 + swell * 30 + caustic * 20);
+      const b = Math.round(235 + swell * 15 + caustic * 5);
+
+      const idx = (y * size + x) * 4;
+      data[idx] = Math.min(255, r);
+      data[idx + 1] = Math.min(255, g);
+      data[idx + 2] = Math.min(255, b);
+      data[idx + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+  cachedWaterCanvas = canvas;
+  return canvas;
+}
+
+/**
+ * Generates seamless 256x256 tileable basalt-crust + glowing magma crack canvases for Lava.
+ */
+export function getLavaSurfaceCanvases(): {
+  colorCanvas: HTMLCanvasElement;
+  emissiveCanvas: HTMLCanvasElement;
+} {
+  if (cachedLavaCanvases) return cachedLavaCanvases;
+  const size = 256;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const colorCtx = colorCanvas.getContext('2d')!;
+  const colorImg = colorCtx.createImageData(size, size);
+
+  const emissiveCanvas = document.createElement('canvas');
+  emissiveCanvas.width = size;
+  emissiveCanvas.height = size;
+  const emissiveCtx = emissiveCanvas.getContext('2d')!;
+  const emissiveImg = emissiveCtx.createImageData(size, size);
+
+  // Deterministic pseudo-random Voronoi feature points on [0, 1)^2 torus
+  const numPts = 28;
+  const pts: [number, number][] = [];
+  let seed = 1337;
+  const nextRand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < numPts; i++) {
+    pts.push([nextRand(), nextRand()]);
+  }
+
+  const TAU = Math.PI * 2;
+  const cData = colorImg.data;
+  const eData = emissiveImg.data;
+
+  for (let y = 0; y < size; y++) {
+    const ny = y / size;
+    for (let x = 0; x < size; x++) {
+      const nx = x / size;
+      // Seamless periodic domain warp for organic magma veins
+      const wx = nx + 0.032 * Math.sin(ny * TAU * 3) + 0.015 * Math.cos(nx * TAU * 5);
+      const wy = ny + 0.032 * Math.cos(nx * TAU * 3) + 0.015 * Math.sin(ny * TAU * 5);
+
+      let d1 = 9;
+      let d2 = 9;
+      for (let i = 0; i < numPts; i++) {
+        let dx = Math.abs(wx - pts[i][0]);
+        let dy = Math.abs(wy - pts[i][1]);
+        if (dx > 0.5) dx = 1 - dx;
+        if (dy > 0.5) dy = 1 - dy;
+        const d = Math.hypot(dx, dy);
+        if (d < d1) {
+          d2 = d1;
+          d1 = d;
+        } else if (d < d2) {
+          d2 = d;
+        }
+      }
+
+      const edge = d2 - d1;
+      const vein = Math.max(0, Math.min(1, 1 - edge / 0.055));
+      const hotCore = Math.pow(vein, 2.1);
+      const crustVar = 0.5 + 0.5 * Math.sin(nx * TAU * 7 + ny * TAU * 5);
+
+      // Cooled dark volcanic crust vs incandescent magma cracks
+      const cr = Math.round(32 + crustVar * 18 + vein * 205);
+      const cg = Math.round(18 + crustVar * 10 + hotCore * 175 + vein * 35);
+      const cb = Math.round(16 + crustVar * 8 + Math.pow(vein, 3.8) * 115);
+
+      const er = Math.round(vein * 255);
+      const eg = Math.round(hotCore * 185);
+      const eb = Math.round(Math.pow(vein, 4.2) * 85);
+
+      const idx = (y * size + x) * 4;
+      cData[idx] = Math.min(255, cr);
+      cData[idx + 1] = Math.min(255, cg);
+      cData[idx + 2] = Math.min(255, cb);
+      cData[idx + 3] = 255;
+
+      eData[idx] = Math.min(255, er);
+      eData[idx + 1] = Math.min(255, eg);
+      eData[idx + 2] = Math.min(255, eb);
+      eData[idx + 3] = 255;
+    }
+  }
+
+  colorCtx.putImageData(colorImg, 0, 0);
+  emissiveCtx.putImageData(emissiveImg, 0, 0);
+  cachedLavaCanvases = { colorCanvas, emissiveCanvas };
+  return cachedLavaCanvases;
+}

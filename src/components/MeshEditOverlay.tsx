@@ -7,10 +7,13 @@ import {
   Keyboard,
   Layers,
   Minus,
+  PenTool,
   Plus,
+  PlusSquare,
   Redo2,
   RotateCcw,
   Scissors,
+  Sparkles,
   Split,
   Trash2,
   Undo2,
@@ -36,6 +39,7 @@ interface MeshEditOverlayProps {
   onExit: (commit: boolean) => void;
   onSubdivide: (cuts?: number) => void;
   onDissolve: () => void;
+  onDeleteFaces: () => void;
   onMergeCoplanar: () => void;
   onPushFaces: (offsetMeters: number) => void;
   onSelectAll: () => void;
@@ -44,6 +48,10 @@ interface MeshEditOverlayProps {
   onFocusTarget: () => void;
   onChangeSnap: (val: number) => void;
   onSetVertexCoord: (axis: keyof Vec3, val: number) => void;
+  onToggleDrawEdge: () => void;
+  onCreateFace: () => void;
+  onConnectEdge: () => void;
+  onFillHoles: () => void;
 }
 
 interface CommandRow {
@@ -62,6 +70,7 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
   onExit,
   onSubdivide,
   onDissolve,
+  onDeleteFaces,
   onMergeCoplanar,
   onPushFaces,
   onSelectAll,
@@ -70,6 +79,10 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
   onFocusTarget,
   onChangeSnap,
   onSetVertexCoord,
+  onToggleDrawEdge,
+  onCreateFace,
+  onConnectEdge,
+  onFillHoles,
 }) => {
   const [commandsOpen, setCommandsOpen] = useState(true);
   const [focusedAxis, setFocusedAxis] = useState<'x' | 'y' | 'z' | null>(null);
@@ -90,6 +103,15 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
       : meshEdit.selectedFaces.length;
 
   const modeMeta = useMemo(() => {
+    if (meshEdit.drawEdgeMode) {
+      return {
+        title: 'Dibujar arista',
+        accentText: 'text-emerald-300',
+        selectionLabel: meshEdit.drawEdgeHasStart
+          ? 'Elegí el punto final'
+          : 'Elegí el punto inicial',
+      };
+    }
     if (meshEdit.subMode === 'vertex') {
       return {
         title: 'Modo Vértice',
@@ -124,9 +146,22 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
           ? '1 cara elegida'
           : `${selectionCount} caras elegidas`,
     };
-  }, [meshEdit.subMode, selectionCount]);
+  }, [meshEdit.drawEdgeHasStart, meshEdit.drawEdgeMode, meshEdit.subMode, selectionCount]);
 
   const contextCommands = useMemo<CommandRow[]>(() => {
+    if (meshEdit.drawEdgeMode) {
+      return [
+        {
+          keys: 'Clic 1 · Clic 2',
+          label: meshEdit.drawEdgeHasStart
+            ? 'Completar arista hasta nodo/arista'
+            : 'Elegir nodo o punto de arista',
+          accent: 'emerald',
+        },
+        { keys: 'K', label: 'Salir de Dibujar arista' },
+        { keys: 'Esc', label: meshEdit.drawEdgeHasStart ? 'Cancelar trazo actual' : 'Volver a selección', accent: 'red' },
+      ];
+    }
     if (meshEdit.dragDelta) {
       return [
         { keys: 'Arrastrar', label: 'Desplazar geometría en vivo', accent: 'amber' },
@@ -156,8 +191,12 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
       }
       return [
         { keys: 'Ejes / esfera', label: 'Mover nodos elegidos', accent: 'sky' },
-        { keys: 'Dividir arista', label: 'Crear nodo medio entre pares', accent: 'amber' },
-        { keys: 'Alt + arrastre', label: 'Mover libre sin salto de imán' },
+        ...(meshEdit.canConnectEdge
+          ? [{ keys: 'J', label: 'Conectar 2 nodos con arista', accent: 'emerald' as const }]
+          : []),
+        ...(meshEdit.canCreateFace
+          ? [{ keys: 'F', label: 'Crear cara con nodos elegidos', accent: 'emerald' as const }]
+          : [{ keys: 'Dividir arista', label: 'Crear nodo medio entre pares', accent: 'amber' as const }]),
         ...(meshEdit.canDissolve
           ? [{ keys: 'Supr', label: 'Quitar nodos elegidos', accent: 'red' as const }]
           : []),
@@ -168,15 +207,17 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
       if (selectionCount === 0) {
         return [
           { keys: 'Clic', label: 'Elegir arista del sólido', accent: 'amber' },
+          { keys: 'K', label: 'Dibujar arista entre bordes/nodos', accent: 'emerald' },
           { keys: 'Mayús + clic', label: 'Sumar o quitar aristas' },
-          { keys: 'Ctrl + A', label: 'Seleccionar todas las aristas' },
           { keys: 'X', label: meshEdit.xray ? 'Apagar Rayos X' : 'Ver aristas ocultas (Rayos X)' },
         ];
       }
       return [
         { keys: 'Ejes / plano', label: 'Desplazar arista en 3D', accent: 'sky' },
-        { keys: 'Subdividir', label: 'Insertar nodo en punto medio', accent: 'amber' },
-        { keys: 'Alt + arrastre', label: 'Mover libre sin salto de imán' },
+        ...(meshEdit.canCreateFace
+          ? [{ keys: 'F', label: 'Crear cara con estas aristas', accent: 'emerald' as const }]
+          : [{ keys: 'Subdividir', label: 'Insertar nodo en punto medio', accent: 'amber' as const }]),
+        { keys: 'K', label: 'Dibujar arista sobre caras/huecos' },
         { keys: 'Mayús + clic', label: 'Sumar otra arista' },
       ];
     }
@@ -184,8 +225,10 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
     if (selectionCount === 0) {
       return [
         { keys: 'Clic', label: 'Elegir una cara del sólido', accent: 'emerald' },
+        ...(meshEdit.openHoleCount > 0
+          ? [{ keys: 'Cerrar huecos', label: 'Restaurar caras faltantes', accent: 'emerald' as const }]
+          : [{ keys: 'K', label: 'Dibujar arista para dividir cara', accent: 'amber' as const }]),
         { keys: 'Mayús + clic', label: 'Sumar o quitar caras' },
-        { keys: 'Subdividir ×4', label: 'Dividir toda la malla en facetas', accent: 'amber' },
         { keys: 'X', label: meshEdit.xray ? 'Apagar Rayos X' : 'Activar vista Rayos X' },
       ];
     }
@@ -194,14 +237,22 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
       { keys: 'Flecha naranja', label: 'Empujar o hundir sobre normal', accent: 'amber' },
       { keys: 'Ejes X · Y · Z', label: 'Mover cara sobre los ejes', accent: 'sky' },
       { keys: 'Subdividir ×4', label: 'Dividir cara en 4 facetas' },
-      ...(meshEdit.canMergeCoplanar
+      ...(meshEdit.canDeleteFaces
+        ? [{ keys: 'Supr', label: 'Borrar cara(s) elegidas', accent: 'red' as const }]
+        : meshEdit.canMergeCoplanar
         ? [{ keys: 'Unir planas', label: 'Combinar caras coplanares' }]
         : [{ keys: 'Alt + arrastre', label: 'Empuje libre sin salto' }]),
     ];
   }, [
+    meshEdit.canConnectEdge,
+    meshEdit.canCreateFace,
+    meshEdit.canDeleteFaces,
     meshEdit.canDissolve,
     meshEdit.canMergeCoplanar,
     meshEdit.dragDelta,
+    meshEdit.drawEdgeHasStart,
+    meshEdit.drawEdgeMode,
+    meshEdit.openHoleCount,
     meshEdit.subMode,
     meshEdit.xray,
     selectionCount,
@@ -212,12 +263,15 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
     return found ? found.label : `${fmt(paso)} m`;
   }, [paso]);
 
-  const defaultHint =
-    meshEdit.subMode === 'vertex'
-      ? 'Clic en un nodo · Mayús suma · Alt arrastre libre'
-      : meshEdit.subMode === 'edge'
-      ? 'Clic en una arista · Dividí para agregar nodos'
-      : 'Clic en una cara · Usá la flecha naranja o empujá';
+  const defaultHint = meshEdit.drawEdgeMode
+    ? meshEdit.drawEdgeHasStart
+      ? 'Hacé clic en otro vértice o arista para cerrar el trazo · Esc cancela'
+      : 'Hacé clic en un vértice o sobre una arista para empezar a trazar · Esc sale'
+    : meshEdit.subMode === 'vertex'
+    ? 'Clic en un nodo · Elegí 2 para arista (J) o 3+ para cara (F)'
+    : meshEdit.subMode === 'edge'
+    ? 'Clic en una arista · Elegí 2+ para cara (F) o activá Dibujar (K)'
+    : 'Clic en una cara · Borrá con Supr o recuperá con Cerrar huecos';
 
   const hasMatchingSnapOption = SNAP_OPTIONS.some(
     (o) => Math.abs(o.value - paso) < 1e-6
@@ -242,7 +296,7 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
           </span>
         </div>
 
-        {/* Sub-mode switcher */}
+        {/* Sub-mode switcher + Draw Edge */}
         <div className="inline-flex rounded-lg bg-zinc-900 border border-zinc-700/80 p-0.5 shrink-0">
           {(
             [
@@ -251,7 +305,7 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
               { id: 'face' as const, label: 'Caras', key: '3', Icon: Layers },
             ] as const
           ).map(({ id, label, key, Icon }) => {
-            const active = meshEdit.subMode === id;
+            const active = !meshEdit.drawEdgeMode && meshEdit.subMode === id;
             return (
               <button
                 key={id}
@@ -277,6 +331,29 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
             );
           })}
         </div>
+
+        <button
+          type="button"
+          data-testid="mesh-draw-edge-btn"
+          aria-pressed={meshEdit.drawEdgeMode}
+          onClick={onToggleDrawEdge}
+          title="Dibujar arista haciendo clic entre vértices o aristas (Atajo K)"
+          className={`px-2 py-1 rounded-lg border text-[11.5px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+            meshEdit.drawEdgeMode
+              ? 'border-emerald-400 bg-emerald-500 text-zinc-950 font-semibold'
+              : 'border-zinc-700/80 bg-zinc-900 hover:bg-zinc-800 text-zinc-200'
+          }`}
+        >
+          <PenTool className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden md:inline">Dibujar arista</span>
+          <span
+            className={`text-[10px] font-mono-num px-1 rounded hidden sm:inline ${
+              meshEdit.drawEdgeMode ? 'bg-emerald-700/25 text-zinc-950' : 'bg-zinc-800 text-zinc-400'
+            }`}
+          >
+            K
+          </span>
+        </button>
 
         {/* Viewport Assist Controls (X-Ray, Focus, Snap Step, Commands HUD toggle) */}
         <div className="flex items-center gap-1 pl-1 border-l border-zinc-800 shrink-0">
@@ -537,8 +614,34 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
         )}
 
         {/* Sub-mode contextual tools */}
-        {meshEdit.subMode === 'vertex' && (
+        {!meshEdit.drawEdgeMode && meshEdit.subMode === 'vertex' && (
           <>
+            {meshEdit.selectedVertices.length === 2 && (
+              <button
+                type="button"
+                data-testid="mesh-connect-edge-btn"
+                disabled={!meshEdit.canConnectEdge}
+                onClick={onConnectEdge}
+                title="Trazar una arista entre los 2 vértices elegidos (Atajo J)"
+                className="px-2 py-1 rounded-lg border border-emerald-500/60 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-medium flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-35 disabled:pointer-events-none"
+              >
+                <PenTool className="w-3.5 h-3.5 shrink-0" />
+                <span>Conectar arista (J)</span>
+              </button>
+            )}
+            {meshEdit.selectedVertices.length >= 3 && (
+              <button
+                type="button"
+                data-testid="mesh-create-face-btn"
+                disabled={!meshEdit.canCreateFace}
+                onClick={onCreateFace}
+                title="Crear una cara cerrando los vértices seleccionados (Atajo F)"
+                className="px-2 py-1 rounded-lg border border-emerald-500/60 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-medium flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-35 disabled:pointer-events-none"
+              >
+                <PlusSquare className="w-3.5 h-3.5 shrink-0" />
+                <span>Crear cara (F)</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={meshEdit.selectedVertices.length < 2}
@@ -562,20 +665,33 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
           </>
         )}
 
-        {meshEdit.subMode === 'edge' && (
-          <button
-            type="button"
-            disabled={meshEdit.selectedEdges.length === 0}
-            onClick={() => onSubdivide(1)}
-            title="Inserta un vértice en el punto medio de las aristas seleccionadas"
-            className="px-2 py-1 rounded-lg border border-amber-500/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-medium flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-35 disabled:pointer-events-none"
-          >
-            <Split className="w-3.5 h-3.5 shrink-0" />
-            <span>Subdividir arista</span>
-          </button>
+        {!meshEdit.drawEdgeMode && meshEdit.subMode === 'edge' && (
+          <>
+            <button
+              type="button"
+              data-testid="mesh-create-face-btn"
+              disabled={!meshEdit.canCreateFace}
+              onClick={onCreateFace}
+              title="Crear una cara nueva a partir de las aristas seleccionadas (Atajo F)"
+              className="px-2 py-1 rounded-lg border border-emerald-500/60 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 font-medium flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-35 disabled:pointer-events-none"
+            >
+              <PlusSquare className="w-3.5 h-3.5 shrink-0" />
+              <span>Crear cara (F)</span>
+            </button>
+            <button
+              type="button"
+              disabled={meshEdit.selectedEdges.length === 0}
+              onClick={() => onSubdivide(1)}
+              title="Inserta un vértice en el punto medio de las aristas seleccionadas"
+              className="px-2 py-1 rounded-lg border border-amber-500/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 font-medium flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-35 disabled:pointer-events-none"
+            >
+              <Split className="w-3.5 h-3.5 shrink-0" />
+              <span>Subdividir arista</span>
+            </button>
+          </>
         )}
 
-        {meshEdit.subMode === 'face' && (
+        {!meshEdit.drawEdgeMode && meshEdit.subMode === 'face' && (
           <>
             <button
               type="button"
@@ -626,7 +742,38 @@ export const MeshEditOverlay: React.FC<MeshEditOverlayProps> = ({
                 Unir planas
               </button>
             )}
+            <button
+              type="button"
+              disabled={!meshEdit.canDeleteFaces}
+              onClick={onDeleteFaces}
+              title={
+                meshEdit.selectedFaces.length > 0 && !meshEdit.canDeleteFaces
+                  ? 'Tiene que quedar al menos 1 cara en la figura'
+                  : 'Borrar cara(s) seleccionadas (Supr)'
+              }
+              className="px-2 py-1 rounded-lg border border-red-500/50 bg-red-950/60 hover:bg-red-900/70 text-red-200 font-medium flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-35 disabled:pointer-events-none"
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Borrar cara(s)</span>
+            </button>
           </>
+        )}
+
+        {meshEdit.openHoleCount > 0 && (
+          <button
+            type="button"
+            data-testid="mesh-fill-holes-btn"
+            onClick={onFillHoles}
+            title="Cerrar los huecos abiertos reconstruyendo las caras faltantes"
+            className="px-2 py-1 rounded-lg border border-rose-400/70 bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5 shrink-0 text-rose-300" />
+            <span>
+              {meshEdit.openHoleCount === 1
+                ? 'Cerrar hueco'
+                : `Cerrar huecos (${meshEdit.openHoleCount})`}
+            </span>
+          </button>
         )}
 
         {/* Selection helpers */}

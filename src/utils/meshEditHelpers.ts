@@ -251,7 +251,7 @@ export function pickMeshEditVertexScreen(
   return bestIdx;
 }
 
-export function pickMeshEditEdgeScreen(
+export function pickMeshEditEdgeScreenWithT(
   clientX: number,
   clientY: number,
   rect: DOMRect,
@@ -260,7 +260,7 @@ export function pickMeshEditEdgeScreen(
   tr: MeshEditTransform,
   maxCamDist: number | null,
   maxPx = 12
-): { key: string; u: number; v: number } | null {
+): { key: string; u: number; v: number; t: number; pointWorld: THREE.Vector3 } | null {
   const px = clientX - rect.left;
   const py = clientY - rect.top;
   const edges = extractUniquePolyEdges(poly);
@@ -271,7 +271,13 @@ export function pickMeshEditEdgeScreen(
   const mid = new THREE.Vector3();
   const camPos = camera.position;
 
-  let best: { key: string; u: number; v: number } | null = null;
+  let best: {
+    key: string;
+    u: number;
+    v: number;
+    t: number;
+    pointWorld: THREE.Vector3;
+  } | null = null;
   let bestScore = Infinity;
 
   for (const [u, v] of edges) {
@@ -300,11 +306,34 @@ export function pickMeshEditEdgeScreen(
     const score = dist + camDist * 0.04;
     if (score < bestScore) {
       bestScore = score;
-      best = { key: `${u}_${v}`, u, v };
+      best = { key: `${u}_${v}`, u, v, t, pointWorld: mid.clone() };
     }
   }
 
   return best;
+}
+
+export function pickMeshEditEdgeScreen(
+  clientX: number,
+  clientY: number,
+  rect: DOMRect,
+  camera: THREE.Camera,
+  poly: PolyhedronData,
+  tr: MeshEditTransform,
+  maxCamDist: number | null,
+  maxPx = 12
+): { key: string; u: number; v: number } | null {
+  const hit = pickMeshEditEdgeScreenWithT(
+    clientX,
+    clientY,
+    rect,
+    camera,
+    poly,
+    tr,
+    maxCamDist,
+    maxPx
+  );
+  return hit ? { key: hit.key, u: hit.u, v: hit.v } : null;
 }
 
 export function buildMeshEditGizmo(

@@ -8,8 +8,11 @@ export const num = (v: unknown): number => {
 };
 
 export const fmt = (n: number, decimals = 3): string => {
+  if (!Number.isFinite(n)) return '0';
   const f = 10 ** decimals;
-  return (Math.round(n * f) / f).toString().replace('.', ',');
+  const rounded = Math.round(n * f) / f;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  return normalized.toString().replace('.', ',');
 };
 
 export const clamp = (v: number, a: number, b: number): number =>

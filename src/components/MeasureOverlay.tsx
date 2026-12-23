@@ -18,6 +18,10 @@ interface MeasureOverlayProps {
   selectionBox: SelectionBoxView;
   marqueeMode: boolean;
   pendingPlacement: PendingPlacement | null;
+  placingPlaySpawn?: boolean;
+  placingPlayCheckpoint?: boolean;
+  placingPlayGoal?: boolean;
+  placingNpcWaypoint?: { name: string; nextNum: number } | null;
   measureMode: boolean;
   measureKind: MeasureKind;
   measureParallel: boolean;
@@ -35,6 +39,10 @@ interface MeasureOverlayProps {
   cameraMode: CameraMode;
   onCancelMarquee: () => void;
   onCancelPlacement: () => void;
+  onCancelPlacePlaySpawn?: () => void;
+  onCancelPlacePlayCheckpoint?: () => void;
+  onCancelPlacePlayGoal?: () => void;
+  onCancelPlaceNpcWaypoint?: () => void;
   onCancelSegment: () => void;
   onToggleSegmentChain: () => void;
   onCancelMeasure: () => void;
@@ -64,6 +72,10 @@ export const MeasureOverlay: React.FC<MeasureOverlayProps> = ({
   selectionBox,
   marqueeMode,
   pendingPlacement,
+  placingPlaySpawn = false,
+  placingPlayCheckpoint = false,
+  placingPlayGoal = false,
+  placingNpcWaypoint = null,
   measureMode,
   measureKind,
   measureParallel,
@@ -81,6 +93,10 @@ export const MeasureOverlay: React.FC<MeasureOverlayProps> = ({
   cameraMode,
   onCancelMarquee,
   onCancelPlacement,
+  onCancelPlacePlaySpawn,
+  onCancelPlacePlayCheckpoint,
+  onCancelPlacePlayGoal,
+  onCancelPlaceNpcWaypoint,
   onCancelSegment,
   onToggleSegmentChain,
   onCancelMeasure,
@@ -146,9 +162,12 @@ export const MeasureOverlay: React.FC<MeasureOverlayProps> = ({
           !isDim &&
           !isSun &&
           !m.isPreview &&
-          cameraMode === 'o' &&
           !measureMode &&
           !pendingPlacement &&
+          !placingPlaySpawn &&
+          !placingPlayCheckpoint &&
+          !placingPlayGoal &&
+          !placingNpcWaypoint &&
           !segmentMode &&
           !relocatingMeasureVertex;
         return (
@@ -202,7 +221,7 @@ export const MeasureOverlay: React.FC<MeasureOverlayProps> = ({
       })}
 
       {/* Placement cursor coordinates near mouse */}
-      {placementTag.visible && cameraMode === 'o' && !measureMode && (
+      {placementTag.visible && !measureMode && (
         <div
           style={{ left: `${placementTag.x}px`, top: `${placementTag.y}px` }}
           className="absolute pointer-events-none z-20 px-2 py-0.5 rounded bg-zinc-950/85 text-cyan-300 border border-cyan-400/60 text-[11px] font-mono-num whitespace-nowrap shadow"
@@ -250,15 +269,27 @@ export const MeasureOverlay: React.FC<MeasureOverlayProps> = ({
 
       {/* Pending placement banner */}
       {pendingPlacement && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-zinc-950/90 text-zinc-100 border border-cyan-400/70 shadow-lg text-xs">
+        <div
+          data-testid="pending-placement-banner"
+          className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-zinc-950/90 text-zinc-100 border border-cyan-400/70 shadow-lg text-xs"
+        >
           <span>
-            {pendingPlacement.tipo === 'Punto'
-              ? 'Hacé clic en el piso, vértice o arista para ubicar el Punto'
-              : (
-                <>
-                  Hacé clic en el piso o vértice para colocar <b>«{pendingPlacement.tipo}»</b>
-                </>
-              )}
+            {pendingPlacement.tipo === 'Punto' ? (
+              'Hacé clic en el piso, vértice o arista para ubicar el Punto'
+            ) : pendingPlacement.kind === 'collectible' ||
+              pendingPlacement.kind === 'trigger_zone' ||
+              pendingPlacement.kind === 'vehicle' ||
+              pendingPlacement.kind === 'npc' ? (
+              <>
+                Hacé clic en el piso, plataforma o vértice para colocar{' '}
+                <b>«{pendingPlacement.tipo}»</b>
+              </>
+            ) : (
+              <>
+                Hacé clic en el piso o vértice para colocar{' '}
+                <b>«{pendingPlacement.tipo}»</b>
+              </>
+            )}
           </span>
           <button
             type="button"
@@ -270,6 +301,94 @@ export const MeasureOverlay: React.FC<MeasureOverlayProps> = ({
           </button>
         </div>
       )}
+
+      {/* Player spawn placement banner */}
+      {placingPlaySpawn && !pendingPlacement && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-zinc-950/90 text-emerald-200 border border-emerald-400/80 shadow-lg text-xs max-w-[95vw]">
+          <span>
+            Inicio del jugador (Modo Jugar): hacé clic en el piso o sobre una plataforma para ubicar dónde empieza.
+          </span>
+          {onCancelPlacePlaySpawn && (
+            <button
+              type="button"
+              onClick={onCancelPlacePlaySpawn}
+              className="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-600 text-[11px] flex items-center gap-1 shrink-0"
+            >
+              <X className="w-3 h-3" />
+              <span>Cancelar</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Play checkpoint placement banner */}
+      {placingPlayCheckpoint && !pendingPlacement && !placingPlaySpawn && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-zinc-950/90 text-sky-200 border border-sky-400/80 shadow-lg text-xs max-w-[95vw]">
+          <span>
+            Punto de control (Modo Jugar): hacé clic en el piso o sobre una plataforma para guardar el progreso ahí.
+          </span>
+          {onCancelPlacePlayCheckpoint && (
+            <button
+              type="button"
+              onClick={onCancelPlacePlayCheckpoint}
+              className="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-600 text-[11px] flex items-center gap-1 shrink-0"
+            >
+              <X className="w-3 h-3" />
+              <span>Cancelar</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Play goal placement banner */}
+      {placingPlayGoal &&
+        !pendingPlacement &&
+        !placingPlaySpawn &&
+        !placingPlayCheckpoint && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-zinc-950/90 text-amber-200 border border-amber-400/80 shadow-lg text-xs max-w-[95vw]">
+            <span>
+              Meta del nivel (Modo Jugar): hacé clic en el piso o sobre una plataforma para pasar al siguiente nivel.
+            </span>
+            {onCancelPlacePlayGoal && (
+              <button
+                type="button"
+                onClick={onCancelPlacePlayGoal}
+                className="px-2 py-0.5 rounded-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-600 text-[11px] flex items-center gap-1 shrink-0"
+              >
+                <X className="w-3 h-3" />
+                <span>Cancelar</span>
+              </button>
+            )}
+          </div>
+        )}
+
+      {/* NPC waypoint chain placement banner */}
+      {placingNpcWaypoint &&
+        !pendingPlacement &&
+        !placingPlaySpawn &&
+        !placingPlayCheckpoint &&
+        !placingPlayGoal && (
+          <div
+            data-testid="npc-waypoint-placement-banner"
+            className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-zinc-950/90 text-emerald-200 border border-emerald-400/80 shadow-lg text-xs max-w-[95vw]"
+          >
+            <span>
+              Recorrido de <b>«{placingNpcWaypoint.name}»</b>: hacé clic en el piso o plataforma para agregar el{' '}
+              <b>Punto #{placingNpcWaypoint.nextNum}</b> (podés seguir agregando varios).
+            </span>
+            {onCancelPlaceNpcWaypoint && (
+              <button
+                type="button"
+                data-testid="npc-waypoint-placement-done"
+                onClick={onCancelPlaceNpcWaypoint}
+                className="px-2 py-0.5 rounded-full bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 border border-emerald-400/60 text-[11px] font-semibold flex items-center gap-1 shrink-0"
+              >
+                <X className="w-3 h-3" />
+                <span>Listo</span>
+              </button>
+            )}
+          </div>
+        )}
 
       {/* Segment drawing banner */}
       {segmentMode && !pendingPlacement && (
@@ -302,8 +421,17 @@ export const MeasureOverlay: React.FC<MeasureOverlayProps> = ({
       )}
 
       {/* Active snap badge */}
-      {snapInfo && cameraMode === 'o' && (
-        <div className="absolute bottom-3 left-3 z-20 pointer-events-none px-2.5 py-1 rounded bg-zinc-950/90 border border-sky-400/70 text-[11px] font-medium text-sky-200 shadow">
+      {snapInfo && (
+        <div
+          className={`absolute left-3 z-20 pointer-events-none px-2.5 py-1 rounded bg-zinc-950/90 border border-sky-400/70 text-[11px] font-medium text-sky-200 shadow ${
+            cameraMode !== 'o' &&
+            hasGizmoTarget &&
+            (transformGizmoEnabled || canEnterMeshEdit) &&
+            !meshEditActive
+              ? 'bottom-12'
+              : 'bottom-3'
+          }`}
+        >
           Imán: <span className="text-amber-300 font-semibold">{snapInfo.label}</span>
         </div>
       )}
@@ -505,16 +633,22 @@ export const MeasureOverlay: React.FC<MeasureOverlayProps> = ({
       )}
 
       {/* Quick transform gizmo mode selector + direct Edit Mode entry */}
-      {cameraMode === 'o' &&
-        hasGizmoTarget &&
+      {hasGizmoTarget &&
         (transformGizmoEnabled || canEnterMeshEdit) &&
         !meshEditActive &&
         !marqueeMode &&
         !pendingPlacement &&
+        !placingNpcWaypoint &&
         !segmentMode &&
         !measureMode &&
         !relocatingMeasureVertex && (
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2.5 py-1 rounded-xl bg-zinc-950/90 backdrop-blur-sm border border-zinc-700/85 text-zinc-100 shadow-lg text-[11px] max-w-[95vw]">
+          <div
+            className={`absolute bottom-3 z-20 flex items-center gap-1 px-2.5 py-1 rounded-xl bg-zinc-950/90 backdrop-blur-sm border border-zinc-700/85 text-zinc-100 shadow-lg text-[11px] ${
+              cameraMode !== 'o'
+                ? 'left-3 max-w-[calc(100%-184px)] overflow-x-auto'
+                : 'left-1/2 -translate-x-1/2 max-w-[95vw]'
+            }`}
+          >
             {transformGizmoEnabled && (
               <>
                 <span className="hidden sm:inline-flex items-center gap-1 pr-1.5 mr-0.5 border-r border-zinc-700 font-bold">
@@ -609,24 +743,32 @@ export const MeasureOverlay: React.FC<MeasureOverlayProps> = ({
               →
             </button>
           </div>
-          {cameraMode === 'v' && (
-            <div className="grid grid-cols-2 gap-1 w-[144px]">
-              <button
-                type="button"
-                {...bindMoveBtn('up')}
-                className="h-8 rounded-lg border border-zinc-600 bg-zinc-800/90 active:bg-sky-600 text-zinc-100 text-xs font-medium"
-              >
-                Subir
-              </button>
-              <button
-                type="button"
-                {...bindMoveBtn('dn')}
-                className="h-8 rounded-lg border border-zinc-600 bg-zinc-800/90 active:bg-sky-600 text-zinc-100 text-xs font-medium"
-              >
-                Bajar
-              </button>
-            </div>
-          )}
+          <div className="grid grid-cols-2 gap-1 w-[144px]">
+            <button
+              type="button"
+              {...bindMoveBtn('up')}
+              title={
+                cameraMode === 'c'
+                  ? 'Subir altura o piso (R)'
+                  : 'Subir altura (R)'
+              }
+              className="h-8 rounded-lg border border-zinc-600 bg-zinc-800/90 active:bg-sky-600 text-zinc-100 text-xs font-medium"
+            >
+              Subir
+            </button>
+            <button
+              type="button"
+              {...bindMoveBtn('dn')}
+              title={
+                cameraMode === 'c'
+                  ? 'Bajar altura o piso (F)'
+                  : 'Bajar altura (F)'
+              }
+              className="h-8 rounded-lg border border-zinc-600 bg-zinc-800/90 active:bg-sky-600 text-zinc-100 text-xs font-medium"
+            >
+              Bajar
+            </button>
+          </div>
         </div>
       )}
     </>

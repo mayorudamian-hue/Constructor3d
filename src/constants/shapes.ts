@@ -136,8 +136,8 @@ export const CAMERA_FOV: Record<CameraMode, number> = {
 
 export const CAMERA_HELP: Record<CameraMode, string> = {
   o: 'Arrastrá para girar, rueda para acercar, clic derecho para desplazar. Flechas ← ↑ ↓ → mueven la vista (Mayús acelera) y Alt+flechas mueven lo elegido. Clic en el fondo deselecciona.',
-  c: 'Primera persona (ojos a 1,6 m): W A S D o flechas para caminar (Mayús corre). Arrastrá el fondo para mirar alrededor. Los objetos con colisión te frenan.',
-  v: 'Vuelo desde arriba: W A S D o flechas para desplazarte, R / F (o la rueda) para subir y bajar. Arrastrá el fondo para inclinar la vista.',
+  c: 'Primera persona (ojos a 1,6 m): W A S D o flechas para caminar (Mayús corre, R / F cambia de altura o piso). Arrastrá para mirar y colocá, elegí o mové objetos directamente dentro de edificios.',
+  v: 'Vuelo libre: W A S D o flechas para desplazarte, R / F (o la rueda) para subir y bajar. Arrastrá para mirar y trabajá sobre cualquier objeto.',
 };
 
 export const SNAP_OPTIONS = [

@@ -60,9 +60,9 @@ service cloud.firestore {
       return dim is map
         && dim.keys().hasAll(['x', 'y', 'z'])
         && dim.keys().hasOnly(['x', 'y', 'z'])
-        && (dim.x is int || dim.x is float) && dim.x >= 0.1 && dim.x <= 100
-        && (dim.y is int || dim.y is float) && dim.y >= 0.1 && dim.y <= 100
-        && (dim.z is int || dim.z is float) && dim.z >= 0.1 && dim.z <= 100;
+        && (dim.x is int || dim.x is float) && dim.x >= 0.1 && dim.x <= 1000
+        && (dim.y is int || dim.y is float) && dim.y >= 0.1 && dim.y <= 1000
+        && (dim.z is int || dim.z is float) && dim.z >= 0.1 && dim.z <= 1000;
     }
 
     function isValidCloudScene(data, userId) {

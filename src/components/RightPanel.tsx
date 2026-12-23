@@ -7,6 +7,7 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   ArrowDownToLine,
+  Box,
   Camera,
   Check,
   ChevronDown,
@@ -17,7 +18,9 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  Flame,
   FolderOpen,
+  Gamepad2,
   GitCommitHorizontal,
   Grid2x2,
   Layers,
@@ -26,9 +29,12 @@ import {
   Maximize2,
   Minimize2,
   Minus,
+  Palette,
   Pause,
+  PenTool,
   Play,
   Plus,
+  PlusSquare,
   RotateCcw,
   RotateCw,
   Scissors,
@@ -40,22 +46,49 @@ import {
   Trash2,
   Type,
   Unlock,
+  Upload,
   Video,
+  Waves,
   X,
 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import {
+  CollectibleBehaviorPanel,
+  MotionBehaviorPanel,
+  NpcBehaviorPanel,
+  TriggersBehaviorPanel,
+  VehicleBehaviorPanel,
+} from './GameBehaviorPanels';
+import { IndeterminateCheckbox } from './IndeterminateCheckbox';
 import { PATTERNS, SHAPE_DEFS } from '../constants/shapes';
 import type {
   AlignKind,
   AlignReference,
   EngineSnapshot,
   MeshEditSubMode,
+  ObjectCollectibleConfig,
+  ObjectMotionConfig,
+  ObjectNpcConfig,
+  ObjectTriggerRule,
+  ObjectVehicleConfig,
   PatternName,
+  PbrMaterialConfig,
+  PbrPresetId,
+  PbrTextureSlot,
+  ResourceNodeConfig,
+  RtsResourceType,
   SceneObjectView,
   StickyNoteColor,
+  SurfaceEffect,
   Vec3,
 } from '../types/scene';
 import { areaP, cruza, fmt, num, perimP } from '../utils/math';
+import {
+  getPbrPresetDef,
+  PBR_PRESETS,
+  PBR_TEXTURE_SLOTS,
+  SKIN_TONES,
+} from '../utils/pbrTextures';
 import {
   MAX_SUN_AZIMUTH_DEG,
   MAX_SUN_ELEVATION_DEG,
@@ -63,6 +96,7 @@ import {
   MIN_SUN_ELEVATION_DEG,
 } from '../utils/solarMath';
 import { STICKY_NOTE_COLORS } from './StickyNotesOverlay';
+import { RTS_RESOURCE_META, RTS_RESOURCE_TYPES } from '../utils/rts';
 
 interface RightPanelProps {
   snapshot: EngineSnapshot;
@@ -76,12 +110,39 @@ interface RightPanelProps {
     opacity?: number;
     shininess?: number;
     specularColor?: string;
+    surfaceEffect?: SurfaceEffect;
+    co?: string;
+    col?: boolean;
   }) => void;
+  onApplyPbrPreset: (preset: PbrPresetId | null, skinTone?: string) => void;
+  onUpdateObjPbr: (patch: Partial<PbrMaterialConfig>) => void;
+  onUploadPbrMap: (slot: PbrTextureSlot, file: File) => void;
+  onSetPbrMapId: (slot: PbrTextureSlot, imgId: string | null) => void;
+  onClearObjPbr: () => void;
   onToggleObjectShowDims: (uid: number, show: boolean) => void;
   onSetObjShadow: (enabled: boolean) => void;
   onSetObjSunRay: (enabled: boolean) => void;
   onToggleLock: () => void;
   onSetObjCollision: (col: boolean) => void;
+  onSetObjDynamic: (dyn: boolean) => void;
+  onSetObjClimbable: (climbable: boolean) => void;
+  onSetObjHazard: (hazard: boolean) => void;
+  onUpdateObjPhysics: (patch: { mass?: number; bounce?: number }) => void;
+  onSetObjTriggerZone: (enabled: boolean) => void;
+  onSetObjTriggers: (rules: ObjectTriggerRule[]) => void;
+  onSetObjCollectible: (config: ObjectCollectibleConfig | null) => void;
+  onSetObjVehicle: (config: ObjectVehicleConfig | null) => void;
+  onSetObjNpc: (config: ObjectNpcConfig | null) => void;
+  onAddNpcWaypointHere: () => void;
+  onToggleNpcPlaceWaypoint: (uid?: number) => void;
+  onToggleNpcPreview: (uid?: number) => void;
+  onReplaceObjCollectibleMesh: (files: FileList) => void;
+  onSetObjMotionPreset: (presetId: string) => void;
+  onSetObjMotion: (motion: ObjectMotionConfig | null) => void;
+  onCaptureObjMotionKeyframe: (slotId?: string) => void;
+  onGoToObjMotionKeyframe: (kfId: string) => void;
+  onDeleteObjMotionKeyframe: (kfId: string) => void;
+  onToggleObjMotionPreview: (uid?: number) => void;
   onPlaceOnFloor: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
@@ -107,6 +168,9 @@ interface RightPanelProps {
   onRotateGroupRelative: (deltaDeg: Partial<Vec3>) => void;
   onUpdateGroupAppearance: (patch: { co?: string; wf?: boolean }) => void;
   onSetGroupCollision: (col: boolean) => void;
+  onSetGroupDynamic: (dyn: boolean) => void;
+  onSetGroupClimbable: (climbable: boolean) => void;
+  onSetGroupHazard: (hazard: boolean) => void;
   onSetGroupShadow: (enabled: boolean) => void;
   onSetGroupSunRay: (enabled: boolean) => void;
   onToggleGroupLock: () => void;
@@ -114,12 +178,26 @@ interface RightPanelProps {
   onPlaceGroupOnFloor: () => void;
   onDeleteGroup: () => void;
   onUngroup: () => void;
+  onSetGroupTriggerZone: (enabled: boolean) => void;
+  onSetGroupTriggers: (rules: ObjectTriggerRule[]) => void;
+  onSetGroupCollectible: (config: ObjectCollectibleConfig | null) => void;
+  onSetGroupVehicle: (config: ObjectVehicleConfig | null) => void;
+  onSetGroupMotionPreset: (presetId: string) => void;
+  onSetGroupMotion: (motion: ObjectMotionConfig | null) => void;
+  onCaptureGroupMotionKeyframe: (slotId?: string) => void;
+  onGoToGroupMotionKeyframe: (kfId: string) => void;
+  onDeleteGroupMotionKeyframe: (kfId: string) => void;
+  onToggleGroupMotionPreview: (gid?: number) => void;
+  onSelectGroupById: (gid: number) => void;
   onUpdateMarkedPos: (axis: keyof Vec3, val: number) => void;
   onUpdateMarkedSize: (axis: keyof Vec3, val: number) => void;
   onScaleMarkedPercent: (pct: number, resetAfter?: boolean) => void;
   onUpdateMarkedRot: (field: 'gi' | 'inc', val: number) => void;
   onUpdateMarkedAppearance: (patch: { co?: string; wf?: boolean }) => void;
   onSetMarkedCollision: (col: boolean) => void;
+  onSetMarkedDynamic: (dyn: boolean) => void;
+  onSetMarkedClimbable: (climbable: boolean) => void;
+  onSetMarkedHazard: (hazard: boolean) => void;
   onSetMarkedShadow: (enabled: boolean) => void;
   onSetMarkedSunRay: (enabled: boolean) => void;
   onChangeSunElevation: (deg: number, commit?: boolean) => void;
@@ -166,16 +244,28 @@ interface RightPanelProps {
   onSetKeyframeLoop: (loop: boolean) => void;
   onSetKeyframeDuration: (sec: number) => void;
   onSeekKeyframes: (progress: number) => void;
+  onSetKeyframeSubtitle: (id: string, subtitle: string) => void;
+  onSetKeyframeItemDuration: (id: string, sec: number | null) => void;
+  onSetIntroEnabled: (enabled: boolean) => void;
+  onSetIntroTitle: (title: string) => void;
+  onPreviewIntro: () => void;
   onEnterMeshEdit: (uid?: number) => void;
   onExitMeshEdit: (commit: boolean) => void;
   onSetMeshEditSubMode: (mode: MeshEditSubMode) => void;
   onSetMeshVertexCoord: (axis: keyof Vec3, val: number) => void;
   onSubdivideMeshEdit: (cuts?: number) => void;
   onDissolveMeshEdit: () => void;
+  onDeleteMeshEditFaces: () => void;
   onMergeCoplanarMeshEdit: () => void;
   onPushMeshEditFaces: (offsetMeters: number) => void;
   onSelectAllMeshEdit: () => void;
   onClearMeshEditSelection: () => void;
+  onToggleMeshEditDrawEdge: () => void;
+  onCreateMeshEditFace: () => void;
+  onConnectMeshEditEdge: () => void;
+  onFillMeshEditHoles: () => void;
+  onUpdateObjResourceNode: (patch: Partial<ResourceNodeConfig>) => void;
+  onClearObjResourceNode: () => void;
 }
 
 const MathMetricsBox: React.FC<{ obj: SceneObjectView; is2DMode: boolean }> = ({
@@ -555,8 +645,13 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
   const unitSuffix = is2DMode ? 'cm' : 'm';
 
   const [focusedField, setFocusedField] = useState<string | null>(null);
-  const [inputs, setInputs] = useState<Record<string, string>>({});
-  const [relRot, setRelRot] = useState<{ x: string; y: string; z: string }>({
+  const [draftValue, setDraftValue] = useState<string>('');
+  const [relRotState, setRelRotState] = useState<{
+    grpId?: number;
+    x: string;
+    y: string;
+    z: string;
+  }>({
     x: '0',
     y: '0',
     z: '0',
@@ -564,12 +659,60 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
   const [extrudeThickness, setExtrudeThickness] = useState('0,5');
   const [facePushAmount, setFacePushAmount] = useState('0,5');
   const [keyframesOpen, setKeyframesOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<'forma' | 'aspecto' | 'juego' | 'notas'>('forma');
+  const [groupTab, setGroupTab] = useState<'forma' | 'aspecto' | 'juego'>('forma');
+  const lastObjTabUidRef = React.useRef<number | null>(null);
+  const lastGrpTabIdRef = React.useRef<number | null>(null);
   const imgFileRef = React.useRef<HTMLInputElement>(null);
   const meshEdit = snapshot.meshEdit;
 
-  useEffect(() => {
-    setRelRot({ x: '0', y: '0', z: '0' });
-  }, [grp?.id]);
+  React.useEffect(() => {
+    if (!obj) {
+      lastObjTabUidRef.current = null;
+      return;
+    }
+    if (lastObjTabUidRef.current === obj.uid) return;
+    lastObjTabUidRef.current = obj.uid;
+    const isPSLocal = obj.tipo === 'Punto' || obj.tipo === 'Segmento';
+    const isGameEntity =
+      !is2DMode &&
+      !isPSLocal &&
+      (obj.isTriggerZone ||
+        !!obj.npc?.enabled ||
+        !!obj.vehicle?.enabled ||
+        !!obj.collectible ||
+        obj.triggers.length > 0);
+    if (isGameEntity) {
+      setInspectorTab('juego');
+    } else if (isPSLocal || is2DMode) {
+      setInspectorTab((cur) => (cur === 'juego' ? 'forma' : cur));
+    }
+  }, [obj, is2DMode]);
+
+  React.useEffect(() => {
+    if (!grp) {
+      lastGrpTabIdRef.current = null;
+      return;
+    }
+    if (lastGrpTabIdRef.current === grp.id) return;
+    lastGrpTabIdRef.current = grp.id;
+    const isGameGroup =
+      !is2DMode &&
+      (grp.isTriggerZone ||
+        grp.triggers.length > 0 ||
+        !!grp.vehicle?.enabled ||
+        !!grp.collectible);
+    if (isGameGroup) {
+      setGroupTab('juego');
+    } else if (is2DMode) {
+      setGroupTab((cur) => (cur === 'juego' ? 'forma' : cur));
+    }
+  }, [grp, is2DMode]);
+
+  const relRot =
+    relRotState.grpId === grp?.id
+      ? relRotState
+      : { grpId: grp?.id, x: '0', y: '0', z: '0' };
 
   const applyGroupRelativeInput = () => {
     if (grpBlocked) return;
@@ -581,110 +724,98 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
     const validZ = Number.isFinite(dz) ? dz : 0;
     if (!validX && !validY && !validZ) return;
     props.onRotateGroupRelative({ x: validX, y: validY, z: validZ });
-    setRelRot({ x: '0', y: '0', z: '0' });
+    setRelRotState({ grpId: grp?.id, x: '0', y: '0', z: '0' });
   };
 
-  useEffect(() => {
-    setInputs((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      const setIfNotFocused = (k: string, val: string) => {
-        if (focusedField !== k && next[k] !== val) {
-          next[k] = val;
-          changed = true;
-        }
-      };
-      if (obj) {
-        setIfNotFocused('px', fmt(obj.p.x * unitMul));
-        setIfNotFocused('py', fmt(obj.p.y * unitMul));
-        setIfNotFocused('pz', fmt(obj.p.z * unitMul));
-        setIfNotFocused('dx', fmt(obj.d.x * unitMul));
-        setIfNotFocused('dy', fmt(obj.d.y * unitMul));
-        setIfNotFocused('dz', fmt(obj.d.z * unitMul));
-        setIfNotFocused('gi', fmt(obj.gi));
-        setIfNotFocused('inc', fmt(obj.inc));
+  const syncedInputs: Record<string, string> = {};
+  if (obj) {
+    syncedInputs.px = fmt(obj.p.x * unitMul);
+    syncedInputs.py = fmt(obj.p.y * unitMul);
+    syncedInputs.pz = fmt(obj.p.z * unitMul);
+    syncedInputs.dx = fmt(obj.d.x * unitMul);
+    syncedInputs.dy = fmt(obj.d.y * unitMul);
+    syncedInputs.dz = fmt(obj.d.z * unitMul);
+    syncedInputs.gi = fmt(obj.gi);
+    syncedInputs.inc = fmt(obj.inc);
 
-        const pl2 = !!SHAPE_DEFS[obj.tipo]?.is2D;
-        const r = obj.d.x / obj.base.x;
-        const uniform =
-          Math.abs(obj.d.y / obj.base.y - r) < 1e-6 &&
-          (pl2 || Math.abs(obj.d.z / obj.base.z - r) < 1e-6);
-        setIfNotFocused('pc', uniform ? fmt(r * 100) : '');
+    const pl2 = !!SHAPE_DEFS[obj.tipo]?.is2D;
+    const r = obj.d.x / obj.base.x;
+    const uniform =
+      Math.abs(obj.d.y / obj.base.y - r) < 1e-6 &&
+      (pl2 || Math.abs(obj.d.z / obj.base.z - r) < 1e-6);
+    syncedInputs.pc = uniform ? fmt(r * 100) : '';
 
-        const hasRadialShape =
-          obj.tipo === 'Esfera' ||
-          obj.tipo === 'Cilindro' ||
-          obj.tipo === 'Cono' ||
-          (obj.tipo === 'Círculo' && !obj.pts);
-        if (hasRadialShape) {
-          const isCircular =
-            Math.abs(obj.d.x - obj.d.y) < 1e-4 &&
-            (obj.tipo !== 'Esfera' || Math.abs(obj.d.x - obj.d.z) < 1e-4);
-          setIfNotFocused('rad', isCircular ? fmt((obj.d.x / 2) * unitMul) : '');
-        }
+    const hasRadialShape =
+      obj.tipo === 'Esfera' ||
+      obj.tipo === 'Cilindro' ||
+      obj.tipo === 'Cono' ||
+      (obj.tipo === 'Círculo' && !obj.pts);
+    if (hasRadialShape) {
+      const isCircular =
+        Math.abs(obj.d.x - obj.d.y) < 1e-4 &&
+        (obj.tipo !== 'Esfera' || Math.abs(obj.d.x - obj.d.z) < 1e-4);
+      syncedInputs.rad = isCircular ? fmt((obj.d.x / 2) * unitMul) : '';
+    }
 
-        if (obj.tex && obj.tex.k === 'pat') {
-          setIfNotFocused('tps', fmt(obj.tex.s * unitMul));
-        }
+    if (obj.tex && obj.tex.k === 'pat') {
+      syncedInputs.tps = fmt(obj.tex.s * unitMul);
+    }
 
-        if (obj.tipo === 'Segmento' && obj.endpoints) {
-          setIfNotFocused('sax', fmt(obj.endpoints.a.x * unitMul));
-          setIfNotFocused('say', fmt(obj.endpoints.a.y * unitMul));
-          setIfNotFocused('saz', fmt(obj.endpoints.a.z * unitMul));
-          setIfNotFocused('sbx', fmt(obj.endpoints.b.x * unitMul));
-          setIfNotFocused('sby', fmt(obj.endpoints.b.y * unitMul));
-          setIfNotFocused('sbz', fmt(obj.endpoints.b.z * unitMul));
-        }
-      }
-      if (grp) {
-        setIfNotFocused('gnm', grp.nombre);
-        setIfNotFocused('gx', fmt(grp.center.x * unitMul));
-        setIfNotFocused('gy', fmt(grp.center.y * unitMul));
-        setIfNotFocused('gz', fmt(grp.center.z * unitMul));
-        setIfNotFocused('gdx', fmt(grp.size.x * unitMul));
-        setIfNotFocused('gdy', fmt(grp.size.y * unitMul));
-        setIfNotFocused('gdz', fmt(grp.size.z * unitMul));
-        setIfNotFocused('gpc', '100');
-        setIfNotFocused('ggi', fmt(grp.gi));
-        setIfNotFocused('ginc', fmt(grp.inc));
-      }
-      if (multi) {
-        setIfNotFocused('mx', fmt(multi.center.x * unitMul));
-        setIfNotFocused('my', fmt(multi.center.y * unitMul));
-        setIfNotFocused('mz', fmt(multi.center.z * unitMul));
-        setIfNotFocused('mdx', fmt(multi.size.x * unitMul));
-        setIfNotFocused('mdy', fmt(multi.size.y * unitMul));
-        setIfNotFocused('mdz', fmt(multi.size.z * unitMul));
-        setIfNotFocused('mpc', '100');
-        setIfNotFocused('mgi', fmt(multi.gi));
-        setIfNotFocused('minc', fmt(multi.inc));
-      }
-      if (meas) {
-        setIfNotFocused('ma_x', fmt(meas.a.x * unitMul));
-        setIfNotFocused('ma_y', fmt(meas.a.y * unitMul));
-        setIfNotFocused('ma_z', fmt(meas.a.z * unitMul));
-        setIfNotFocused('mb_x', fmt(meas.b.x * unitMul));
-        setIfNotFocused('mb_y', fmt(meas.b.y * unitMul));
-        setIfNotFocused('mb_z', fmt(meas.b.z * unitMul));
-        if (meas.c) {
-          setIfNotFocused('mc_x', fmt(meas.c.x * unitMul));
-          setIfNotFocused('mc_y', fmt(meas.c.y * unitMul));
-          setIfNotFocused('mc_z', fmt(meas.c.z * unitMul));
-        }
-      }
-      if (note) {
-        setIfNotFocused('nox', fmt(note.offset.x * unitMul));
-        setIfNotFocused('noy', fmt(note.offset.y * unitMul));
-        setIfNotFocused('noz', fmt(note.offset.z * unitMul));
-      }
-      if (meshEdit?.active && meshEdit.selectedVertexCoord) {
-        setIfNotFocused('mex', fmt(meshEdit.selectedVertexCoord.x * unitMul));
-        setIfNotFocused('mey', fmt(meshEdit.selectedVertexCoord.y * unitMul));
-        setIfNotFocused('mez', fmt(meshEdit.selectedVertexCoord.z * unitMul));
-      }
-      return changed ? next : prev;
-    });
-  }, [obj, grp, multi, meas, note, meshEdit, focusedField, unitMul]);
+    if (obj.tipo === 'Segmento' && obj.endpoints) {
+      syncedInputs.sax = fmt(obj.endpoints.a.x * unitMul);
+      syncedInputs.say = fmt(obj.endpoints.a.y * unitMul);
+      syncedInputs.saz = fmt(obj.endpoints.a.z * unitMul);
+      syncedInputs.sbx = fmt(obj.endpoints.b.x * unitMul);
+      syncedInputs.sby = fmt(obj.endpoints.b.y * unitMul);
+      syncedInputs.sbz = fmt(obj.endpoints.b.z * unitMul);
+    }
+  }
+  if (grp) {
+    syncedInputs.gnm = grp.nombre;
+    syncedInputs.gx = fmt(grp.center.x * unitMul);
+    syncedInputs.gy = fmt(grp.center.y * unitMul);
+    syncedInputs.gz = fmt(grp.center.z * unitMul);
+    syncedInputs.gdx = fmt(grp.size.x * unitMul);
+    syncedInputs.gdy = fmt(grp.size.y * unitMul);
+    syncedInputs.gdz = fmt(grp.size.z * unitMul);
+    syncedInputs.gpc = '100';
+    syncedInputs.ggi = fmt(grp.gi);
+    syncedInputs.ginc = fmt(grp.inc);
+  }
+  if (multi) {
+    syncedInputs.mx = fmt(multi.center.x * unitMul);
+    syncedInputs.my = fmt(multi.center.y * unitMul);
+    syncedInputs.mz = fmt(multi.center.z * unitMul);
+    syncedInputs.mdx = fmt(multi.size.x * unitMul);
+    syncedInputs.mdy = fmt(multi.size.y * unitMul);
+    syncedInputs.mdz = fmt(multi.size.z * unitMul);
+    syncedInputs.mpc = '100';
+    syncedInputs.mgi = fmt(multi.gi);
+    syncedInputs.minc = fmt(multi.inc);
+  }
+  if (meas) {
+    syncedInputs.ma_x = fmt(meas.a.x * unitMul);
+    syncedInputs.ma_y = fmt(meas.a.y * unitMul);
+    syncedInputs.ma_z = fmt(meas.a.z * unitMul);
+    syncedInputs.mb_x = fmt(meas.b.x * unitMul);
+    syncedInputs.mb_y = fmt(meas.b.y * unitMul);
+    syncedInputs.mb_z = fmt(meas.b.z * unitMul);
+    if (meas.c) {
+      syncedInputs.mc_x = fmt(meas.c.x * unitMul);
+      syncedInputs.mc_y = fmt(meas.c.y * unitMul);
+      syncedInputs.mc_z = fmt(meas.c.z * unitMul);
+    }
+  }
+  if (note) {
+    syncedInputs.nox = fmt(note.offset.x * unitMul);
+    syncedInputs.noy = fmt(note.offset.y * unitMul);
+    syncedInputs.noz = fmt(note.offset.z * unitMul);
+  }
+  if (meshEdit?.active && meshEdit.selectedVertexCoord) {
+    syncedInputs.mex = fmt(meshEdit.selectedVertexCoord.x * unitMul);
+    syncedInputs.mey = fmt(meshEdit.selectedVertexCoord.y * unitMul);
+    syncedInputs.mez = fmt(meshEdit.selectedVertexCoord.z * unitMul);
+  }
 
   const numField = (
     key: string,
@@ -692,16 +823,19 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
     onValid: (v: number) => void,
     onBlurExtra?: () => void
   ) => ({
-    value: inputs[key] ?? '',
+    value: focusedField === key ? draftValue : (syncedInputs[key] ?? ''),
     disabled,
-    onFocus: () => setFocusedField(key),
+    onFocus: () => {
+      setFocusedField(key);
+      setDraftValue(syncedInputs[key] ?? '');
+    },
     onBlur: () => {
-      setFocusedField(null);
+      setFocusedField((cur) => (cur === key ? null : cur));
       onBlurExtra?.();
     },
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
       const raw = e.target.value;
-      setInputs((prev) => ({ ...prev, [key]: raw }));
+      setDraftValue(raw);
       const v = num(raw);
       if (Number.isFinite(v)) onValid(v);
     },
@@ -875,6 +1009,42 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                     <span>Quitar</span>
                   </button>
                 </div>
+
+                {/* Story subtitle & optional per-shot duration for Play Mode intro */}
+                <div className="space-y-1 pt-0.5">
+                  <textarea
+                    rows={2}
+                    maxLength={260}
+                    data-testid={`kf-subtitle-${kf.id}`}
+                    value={kf.subtitle || ''}
+                    onChange={(e) => props.onSetKeyframeSubtitle(kf.id, e.target.value)}
+                    placeholder="Texto de historia / subtítulo en esta vista…"
+                    className="w-full px-1.5 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[11px] text-zinc-800 dark:text-zinc-100 leading-snug resize-none focus:outline-none focus:border-sky-500"
+                  />
+                  <div className="flex items-center justify-between gap-2 text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                    <span>Duración de esta vista (opcional)</span>
+                    <label className="inline-flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={0.5}
+                        max={20}
+                        step={0.5}
+                        data-testid={`kf-dur-${kf.id}`}
+                        value={typeof kf.durationSec === 'number' ? kf.durationSec : ''}
+                        placeholder={String(kfPlayback.durationSec)}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          props.onSetKeyframeItemDuration(
+                            kf.id,
+                            raw === '' ? null : Number(raw)
+                          );
+                        }}
+                        className="w-12 px-1 py-0.5 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[10.5px] text-right tabular-nums text-zinc-800 dark:text-zinc-100 focus:outline-none focus:border-sky-500"
+                      />
+                      <span>s</span>
+                    </label>
+                  </div>
+                </div>
               </div>
             );
           })}
@@ -988,6 +1158,46 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
               className="text-[11px] text-red-600 dark:text-red-400 hover:underline"
             >
               Limpiar todos
+            </button>
+          </div>
+
+          {/* Cinematic story intro configuration for Play Mode */}
+          <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+            <label className="flex items-start gap-2 text-[11.5px] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                data-testid="kf-intro-toggle"
+                checked={!!kfPlayback.playIntroOnStart}
+                onChange={(e) => props.onSetIntroEnabled(e.target.checked)}
+                className="accent-emerald-600 mt-0.5 shrink-0"
+              />
+              <span className="leading-snug">
+                <strong className="font-semibold text-zinc-800 dark:text-zinc-100">
+                  Intro al iniciar Jugar
+                </strong>
+                <span className="block text-[10.5px] text-zinc-500 dark:text-zinc-400">
+                  Reproduce estas vistas y sus textos antes de empezar a caminar.
+                </span>
+              </span>
+            </label>
+            <input
+              type="text"
+              maxLength={60}
+              data-testid="kf-intro-title"
+              value={kfPlayback.introTitle || ''}
+              onChange={(e) => props.onSetIntroTitle(e.target.value)}
+              placeholder="Título de la historia (opcional)"
+              className="w-full px-2 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[11.5px] text-zinc-800 dark:text-zinc-100 focus:outline-none focus:border-emerald-500"
+            />
+            <button
+              type="button"
+              data-testid="kf-preview-intro-btn"
+              disabled={keyframes.length < 1}
+              onClick={props.onPreviewIntro}
+              className="w-full px-2.5 py-1.5 rounded border border-emerald-500/80 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-40 transition-colors"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>Probar intro en Jugar</span>
             </button>
           </div>
         </div>
@@ -1210,11 +1420,14 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
             </span>
             <input
               type="text"
-              value={inputs.gnm ?? grp.nombre}
-              onFocus={() => setFocusedField('gnm')}
-              onBlur={() => setFocusedField(null)}
+              value={focusedField === 'gnm' ? draftValue : grp.nombre}
+              onFocus={() => {
+                setFocusedField('gnm');
+                setDraftValue(grp.nombre);
+              }}
+              onBlur={() => setFocusedField((cur) => (cur === 'gnm' ? null : cur))}
               onChange={(e) => {
-                setInputs((p) => ({ ...p, gnm: e.target.value }));
+                setDraftValue(e.target.value);
                 props.onRenameGroup(e.target.value);
               }}
               className="mt-0.5 w-full px-2 py-1 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-xs"
@@ -1228,6 +1441,62 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
               ⚠ Un objeto del grupo tiene candado: el grupo no se puede mover ni escalar.
             </p>
           )}
+          {(() => {
+            const grpGameCount =
+              (grp.triggers.length > 0 ? grp.triggers.length : grp.isTriggerZone ? 1 : 0) +
+              (grp.collectible ? 1 : 0) +
+              (grp.vehicle?.enabled ? 1 : 0) +
+              (grp.motion && grp.motion.mode !== 'none' ? 1 : 0) +
+              (grp.hazardState !== 'none' ? 1 : 0) +
+              (grp.dynamicState !== 'none' ? 1 : 0) +
+              (grp.climbableState !== 'none' ? 1 : 0);
+            const gTabs: { id: 'forma' | 'aspecto' | 'juego'; label: string; Icon: React.FC<{ className?: string }>; badge?: number }[] = [
+              { id: 'forma', label: 'Forma', Icon: Box },
+              { id: 'aspecto', label: 'Aspecto', Icon: Palette },
+              ...(!is2DMode
+                ? [{ id: 'juego' as const, label: 'Juego', Icon: Gamepad2, badge: grpGameCount }]
+                : []),
+            ];
+            return (
+              <div
+                role="tablist"
+                aria-label="Secciones del grupo"
+                data-testid="group-inspector-tabs"
+                className="grid gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800"
+                style={{ gridTemplateColumns: `repeat(${gTabs.length}, minmax(0, 1fr))` }}
+              >
+                {gTabs.map(({ id, label, Icon, badge }) => {
+                  const active = groupTab === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      data-testid={`group-tab-${id}`}
+                      onClick={() => setGroupTab(id)}
+                      className={`h-7 px-1.5 rounded-md text-[11px] font-medium flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-white dark:bg-zinc-800 text-cyan-700 dark:text-cyan-300 font-semibold shadow-xs border border-zinc-200/80 dark:border-zinc-700'
+                          : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-white/60 dark:hover:bg-zinc-800/60 border border-transparent'
+                      }`}
+                    >
+                      <Icon className="w-3 h-3 shrink-0" />
+                      <span>{label}</span>
+                      {typeof badge === 'number' && badge > 0 && (
+                        <span className="ml-0.5 px-1 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[9.5px] font-mono-num font-bold leading-tight">
+                          {badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })()}
+
+          {groupTab === 'forma' && (
+            <div className="space-y-2.5">
           <div>
             <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">
               Posición centro{is2DMode ? '' : ' base'} ({unitSuffix})
@@ -1394,7 +1663,13 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                         disabled={grpBlocked}
                         value={relRot[ax]}
                         onChange={(e) =>
-                          setRelRot((prev) => ({ ...prev, [ax]: e.target.value }))
+                          setRelRotState({
+                            grpId: grp?.id,
+                            x: relRot.x,
+                            y: relRot.y,
+                            z: relRot.z,
+                            [ax]: e.target.value,
+                          })
                         }
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
@@ -1465,78 +1740,151 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
             disabled={grpBlocked}
             onAlign={(kind) => props.onAlignGroup(kind)}
           />
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug">
+            Arrastrá cualquier objeto para mover el grupo; con Mayús movés solo ese objeto.
+          </p>
+            </div>
+          )}
 
-          {/* Group Color & Wireframe */}
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-200/70 dark:border-zinc-800/80">
-            <label className="flex items-center gap-2 text-xs">
-              <input
-                type="color"
-                value={grp.commonColor}
-                onChange={(e) =>
-                  props.onUpdateGroupAppearance({ co: e.target.value })
-                }
-                className="w-8 h-6 rounded border border-zinc-300 dark:border-zinc-700 cursor-pointer"
-              />
-              <span className="text-zinc-600 dark:text-zinc-300">Color</span>
-            </label>
-            {grp.hasFaces && (
-              <label className="flex items-center gap-1.5 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={grp.wireframeState === 'all'}
-                  ref={(el) => {
-                    if (el) el.indeterminate = grp.wireframeState === 'mixed';
-                  }}
-                  onChange={(e) =>
-                    props.onUpdateGroupAppearance({ wf: e.target.checked })
-                  }
-                  className="accent-sky-500"
-                />
-                <span>Ver alambre</span>
-              </label>
-            )}
-          </div>
+          {groupTab === 'aspecto' && (
+            <div className="space-y-2.5">
+              {/* Group Color & Wireframe */}
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="color"
+                    value={grp.commonColor}
+                    onChange={(e) =>
+                      props.onUpdateGroupAppearance({ co: e.target.value })
+                    }
+                    className="w-8 h-6 rounded border border-zinc-300 dark:border-zinc-700 cursor-pointer"
+                  />
+                  <span className="text-zinc-600 dark:text-zinc-300">Color</span>
+                </label>
+                {grp.hasFaces && (
+                  <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                    <IndeterminateCheckbox
+                      checked={grp.wireframeState === 'all'}
+                      indeterminate={grp.wireframeState === 'mixed'}
+                      onChange={(e) =>
+                        props.onUpdateGroupAppearance({ wf: e.target.checked })
+                      }
+                      className="accent-sky-500"
+                    />
+                    <span>Ver alambre</span>
+                  </label>
+                )}
+              </div>
+              {!is2DMode && (
+                <div className="space-y-1.5 pt-1.5 border-t border-zinc-200/70 dark:border-zinc-800/80">
+                  <label className="flex items-center gap-2 text-xs cursor-pointer">
+                    <IndeterminateCheckbox
+                      checked={grp.shadowState === 'all'}
+                      indeterminate={grp.shadowState === 'mixed'}
+                      onChange={(e) => props.onSetGroupShadow(e.target.checked)}
+                      className="accent-amber-500"
+                    />
+                    <span>☀ Proyectar sombra en el grupo</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs cursor-pointer">
+                    <IndeterminateCheckbox
+                      checked={grp.sunRayState === 'all'}
+                      indeterminate={grp.sunRayState === 'mixed'}
+                      onChange={(e) => props.onSetGroupSunRay(e.target.checked)}
+                      className="accent-amber-500"
+                    />
+                    <span>📐 Línea del ángulo del sol</span>
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
 
-          {!is2DMode && (
+          {!is2DMode && groupTab === 'juego' && (
             <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
+                <IndeterminateCheckbox
                   checked={grp.collisionState === 'all'}
-                  ref={(el) => {
-                    if (el) el.indeterminate = grp.collisionState === 'mixed';
-                  }}
+                  indeterminate={grp.collisionState === 'mixed'}
                   onChange={(e) => props.onSetGroupCollision(e.target.checked)}
                   className="accent-sky-500"
                 />
                 <span>🧱 Colisión de todo el grupo</span>
               </label>
               <label className="flex items-center gap-2 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={grp.shadowState === 'all'}
-                  ref={(el) => {
-                    if (el) el.indeterminate = grp.shadowState === 'mixed';
-                  }}
-                  onChange={(e) => props.onSetGroupShadow(e.target.checked)}
+                <IndeterminateCheckbox
+                  checked={grp.dynamicState === 'all'}
+                  indeterminate={grp.dynamicState === 'mixed'}
+                  onChange={(e) => props.onSetGroupDynamic(e.target.checked)}
+                  className="accent-emerald-500"
+                />
+                <span>⚽ Grupo empujable (en Jugar)</span>
+              </label>
+              <label
+                className="flex items-center gap-2 text-xs cursor-pointer"
+                title="En Modo Jugar, al acercarte a sus caras verticales (90°) el personaje trepa automáticamente"
+              >
+                <IndeterminateCheckbox
+                  checked={grp.climbableState === 'all'}
+                  indeterminate={grp.climbableState === 'mixed'}
+                  onChange={(e) => props.onSetGroupClimbable(e.target.checked)}
                   className="accent-amber-500"
                 />
-                <span>☀ Proyectar sombra en el grupo</span>
+                <span>🪜 Escalable / Escalera vertical</span>
               </label>
-              <label className="flex items-center gap-2 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={grp.sunRayState === 'all'}
-                  ref={(el) => {
-                    if (el) el.indeterminate = grp.sunRayState === 'mixed';
-                  }}
-                  onChange={(e) => props.onSetGroupSunRay(e.target.checked)}
-                  className="accent-amber-500"
+              <label
+                className="flex items-center gap-2 text-xs cursor-pointer"
+                title="En Modo Jugar, tocar este objeto quita 1 corazón al jugador"
+              >
+                <IndeterminateCheckbox
+                  checked={grp.hazardState === 'all'}
+                  indeterminate={grp.hazardState === 'mixed'}
+                  onChange={(e) => props.onSetGroupHazard(e.target.checked)}
+                  className="accent-rose-500"
                 />
-                <span>📐 Línea del ángulo del sol</span>
+                <span>💔 Quita 1 corazón al tocar (Trampa)</span>
               </label>
+
+              <div className="pt-1.5 space-y-2">
+                <CollectibleBehaviorPanel
+                  target={{ kind: 'group', grp }}
+                  blocked={grpBlocked}
+                  snapshot={snapshot}
+                  onSetCollectible={props.onSetGroupCollectible}
+                />
+                <MotionBehaviorPanel
+                  target={{ kind: 'group', grp }}
+                  blocked={grpBlocked}
+                  snapshot={snapshot}
+                  onSetMotionPreset={props.onSetGroupMotionPreset}
+                  onSetMotion={props.onSetGroupMotion}
+                  onCaptureKeyframe={props.onCaptureGroupMotionKeyframe}
+                  onGoToKeyframe={props.onGoToGroupMotionKeyframe}
+                  onDeleteKeyframe={props.onDeleteGroupMotionKeyframe}
+                  onTogglePreview={() => props.onToggleGroupMotionPreview(grp.id)}
+                  onSelectObjectByUid={props.onSelectObjectByUid}
+                  onSelectGroupById={props.onSelectGroupById}
+                />
+                <TriggersBehaviorPanel
+                  target={{ kind: 'group', grp }}
+                  blocked={grpBlocked}
+                  snapshot={snapshot}
+                  onSetTriggerZone={props.onSetGroupTriggerZone}
+                  onSetTriggers={props.onSetGroupTriggers}
+                  onSelectObjectByUid={props.onSelectObjectByUid}
+                  onSelectGroupById={props.onSelectGroupById}
+                />
+                <VehicleBehaviorPanel
+                  target={{ kind: 'group', grp }}
+                  blocked={grpBlocked}
+                  snapshot={snapshot}
+                  onSetVehicle={props.onSetGroupVehicle}
+                />
+              </div>
             </div>
           )}
+
+          <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5">
           <button
             type="button"
             onClick={props.onToggleGroupLock}
@@ -1583,9 +1931,7 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
               <span>Borrar</span>
             </button>
           </div>
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug">
-            Arrastrá cualquier objeto para mover el grupo; con Mayús movés solo ese objeto.
-          </p>
+          </div>
         </div>
       )}
 
@@ -1774,12 +2120,9 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
             </label>
             {multi.hasFaces && (
               <label className="flex items-center gap-1.5 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
+                <IndeterminateCheckbox
                   checked={multi.wireframeState === 'all'}
-                  ref={(el) => {
-                    if (el) el.indeterminate = multi.wireframeState === 'mixed';
-                  }}
+                  indeterminate={multi.wireframeState === 'mixed'}
                   onChange={(e) =>
                     props.onUpdateMarkedAppearance({ wf: e.target.checked })
                   }
@@ -1793,36 +2136,60 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
           {!is2DMode && (
             <div className="space-y-1.5">
               <label className="flex items-center gap-2 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
+                <IndeterminateCheckbox
                   checked={multi.collisionState === 'all'}
-                  ref={(el) => {
-                    if (el) el.indeterminate = multi.collisionState === 'mixed';
-                  }}
+                  indeterminate={multi.collisionState === 'mixed'}
                   onChange={(e) => props.onSetMarkedCollision(e.target.checked)}
                   className="accent-sky-500"
                 />
                 <span>🧱 Colisión en todos</span>
               </label>
               <label className="flex items-center gap-2 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
+                <IndeterminateCheckbox
+                  checked={multi.dynamicState === 'all'}
+                  indeterminate={multi.dynamicState === 'mixed'}
+                  onChange={(e) => props.onSetMarkedDynamic(e.target.checked)}
+                  className="accent-emerald-500"
+                />
+                <span>⚽ Empujable en todos (en Jugar)</span>
+              </label>
+              <label
+                className="flex items-center gap-2 text-xs cursor-pointer"
+                title="En Modo Jugar, al acercarte a sus caras verticales (90°) el personaje trepa automáticamente"
+              >
+                <IndeterminateCheckbox
+                  checked={multi.climbableState === 'all'}
+                  indeterminate={multi.climbableState === 'mixed'}
+                  onChange={(e) => props.onSetMarkedClimbable(e.target.checked)}
+                  className="accent-amber-500"
+                />
+                <span>🪜 Escalable / Escalera vertical</span>
+              </label>
+              <label
+                className="flex items-center gap-2 text-xs cursor-pointer"
+                title="En Modo Jugar, tocar cualquiera de estos objetos quita 1 corazón al jugador"
+              >
+                <IndeterminateCheckbox
+                  checked={multi.hazardState === 'all'}
+                  indeterminate={multi.hazardState === 'mixed'}
+                  onChange={(e) => props.onSetMarkedHazard(e.target.checked)}
+                  className="accent-rose-500"
+                />
+                <span>💔 Quita 1 corazón al tocar (Trampa)</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs cursor-pointer">
+                <IndeterminateCheckbox
                   checked={multi.shadowState === 'all'}
-                  ref={(el) => {
-                    if (el) el.indeterminate = multi.shadowState === 'mixed';
-                  }}
+                  indeterminate={multi.shadowState === 'mixed'}
                   onChange={(e) => props.onSetMarkedShadow(e.target.checked)}
                   className="accent-amber-500"
                 />
                 <span>☀ Proyectar sombra en todos</span>
               </label>
               <label className="flex items-center gap-2 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
+                <IndeterminateCheckbox
                   checked={multi.sunRayState === 'all'}
-                  ref={(el) => {
-                    if (el) el.indeterminate = multi.sunRayState === 'mixed';
-                  }}
+                  indeterminate={multi.sunRayState === 'mixed'}
                   onChange={(e) => props.onSetMarkedSunRay(e.target.checked)}
                   className="accent-amber-500"
                 />
@@ -2211,7 +2578,7 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                         type="button"
                         onClick={() => props.onSetMeshEditSubMode(id)}
                         className={`px-1.5 py-1 rounded border text-[11px] font-medium flex items-center justify-center gap-1 transition-colors ${
-                          meshEdit.subMode === id
+                          !meshEdit.drawEdgeMode && meshEdit.subMode === id
                             ? 'bg-sky-500 border-sky-500 text-white font-semibold'
                             : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'
                         }`}
@@ -2220,6 +2587,39 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                         <span>{label}</span>
                       </button>
                     ))}
+                  </div>
+
+                  {/* Draw Edge + Fill Holes quick row */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={props.onToggleMeshEditDrawEdge}
+                      className={`px-2 py-1 rounded border text-[11px] font-medium flex items-center justify-center gap-1 transition-colors ${
+                        meshEdit.drawEdgeMode
+                          ? 'border-emerald-500 bg-emerald-500 text-zinc-950 font-semibold'
+                          : 'border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
+                      }`}
+                    >
+                      <PenTool className="w-3 h-3 shrink-0" />
+                      <span>Dibujar arista (K)</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={meshEdit.openHoleCount === 0}
+                      onClick={props.onFillMeshEditHoles}
+                      className={`px-2 py-1 rounded border text-[11px] font-medium flex items-center justify-center gap-1 transition-colors disabled:opacity-40 ${
+                        meshEdit.openHoleCount > 0
+                          ? 'border-rose-400 bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 font-semibold'
+                          : 'border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300'
+                      }`}
+                    >
+                      <Sparkles className="w-3 h-3 shrink-0" />
+                      <span>
+                        {meshEdit.openHoleCount > 1
+                          ? `Cerrar huecos (${meshEdit.openHoleCount})`
+                          : 'Cerrar hueco'}
+                      </span>
+                    </button>
                   </div>
 
                   {meshEdit.activeMetricLabel && (
@@ -2259,38 +2659,71 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
 
                   {/* Contextual actions */}
                   {meshEdit.subMode === 'vertex' && (
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        disabled={meshEdit.selectedVertices.length < 2}
-                        onClick={() => props.onSubdivideMeshEdit(1)}
-                        className="px-2 py-1 rounded border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
-                      >
-                        <Split className="w-3 h-3 shrink-0" />
-                        <span>Dividir arista</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!meshEdit.canDissolve}
-                        onClick={props.onDissolveMeshEdit}
-                        className="px-2 py-1 rounded border border-red-300 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-950/70 text-red-700 dark:text-red-300 text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
-                      >
-                        <Trash2 className="w-3 h-3 shrink-0" />
-                        <span>Quitar nodo</span>
-                      </button>
+                    <div className="space-y-1.5">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={!meshEdit.canConnectEdge}
+                          onClick={props.onConnectMeshEditEdge}
+                          className="px-2 py-1 rounded border border-emerald-500/60 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
+                        >
+                          <PenTool className="w-3 h-3 shrink-0" />
+                          <span>Conectar arista (J)</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={meshEdit.selectedVertices.length < 3}
+                          onClick={props.onCreateMeshEditFace}
+                          className="px-2 py-1 rounded border border-emerald-500/60 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
+                        >
+                          <PlusSquare className="w-3 h-3 shrink-0" />
+                          <span>Crear cara (F)</span>
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={meshEdit.selectedVertices.length < 2}
+                          onClick={() => props.onSubdivideMeshEdit(1)}
+                          className="px-2 py-1 rounded border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
+                        >
+                          <Split className="w-3 h-3 shrink-0" />
+                          <span>Dividir arista</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!meshEdit.canDissolve}
+                          onClick={props.onDissolveMeshEdit}
+                          className="px-2 py-1 rounded border border-red-300 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-950/70 text-red-700 dark:text-red-300 text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
+                        >
+                          <Trash2 className="w-3 h-3 shrink-0" />
+                          <span>Quitar nodo</span>
+                        </button>
+                      </div>
                     </div>
                   )}
 
                   {meshEdit.subMode === 'edge' && (
-                    <button
-                      type="button"
-                      disabled={meshEdit.selectedEdges.length === 0}
-                      onClick={() => props.onSubdivideMeshEdit(1)}
-                      className="w-full px-2 py-1.5 rounded border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 text-[11px] font-medium flex items-center justify-center gap-1.5 disabled:opacity-40"
-                    >
-                      <Split className="w-3.5 h-3.5 shrink-0" />
-                      <span>Subdividir arista(s)</span>
-                    </button>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!meshEdit.canCreateFace}
+                        onClick={props.onCreateMeshEditFace}
+                        className="px-2 py-1.5 rounded border border-emerald-500/60 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-300 text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
+                      >
+                        <PlusSquare className="w-3.5 h-3.5 shrink-0" />
+                        <span>Crear cara (F)</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={meshEdit.selectedEdges.length === 0}
+                        onClick={() => props.onSubdivideMeshEdit(1)}
+                        className="px-2 py-1.5 rounded border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
+                      >
+                        <Split className="w-3.5 h-3.5 shrink-0" />
+                        <span>Subdividir arista</span>
+                      </button>
+                    </div>
                   )}
 
                   {meshEdit.subMode === 'face' && (
@@ -2347,6 +2780,21 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                           </button>
                         </div>
                       )}
+
+                      <button
+                        type="button"
+                        disabled={!meshEdit.canDeleteFaces}
+                        onClick={props.onDeleteMeshEditFaces}
+                        title={
+                          meshEdit.selectedFaces.length > 0 && !meshEdit.canDeleteFaces
+                            ? 'Tiene que quedar al menos 1 cara en la figura'
+                            : 'Borrar cara(s) seleccionadas (Supr)'
+                        }
+                        className="w-full px-2 py-1 rounded border border-red-300 dark:border-red-900/70 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-950/70 text-red-700 dark:text-red-300 text-[11px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
+                      >
+                        <Trash2 className="w-3 h-3 shrink-0" />
+                        <span>Borrar cara(s)</span>
+                      </button>
                     </div>
                   )}
 
@@ -2373,6 +2821,72 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                 </div>
               )}
 
+              {(() => {
+                const linkedNotesCount = snapshot.notes.filter((n) => n.targetUid === obj.uid).length;
+                const objGameCount =
+                  (obj.triggers.length > 0 ? obj.triggers.length : obj.isTriggerZone ? 1 : 0) +
+                  (obj.npc?.enabled ? 1 : 0) +
+                  (obj.vehicle?.enabled ? 1 : 0) +
+                  (obj.collectible ? 1 : 0) +
+                  (obj.motion && obj.motion.mode !== 'none' ? 1 : 0) +
+                  (obj.hazard ? 1 : 0) +
+                  (obj.dyn ? 1 : 0) +
+                  (obj.climbable ? 1 : 0);
+                const tabs: { id: 'forma' | 'aspecto' | 'juego' | 'notas'; label: string; Icon: React.FC<{ className?: string }>; badge?: number }[] = [
+                  { id: 'forma', label: 'Forma', Icon: Box },
+                  { id: 'aspecto', label: 'Aspecto', Icon: Palette },
+                  ...(!is2DMode && !isPS
+                    ? [{ id: 'juego' as const, label: 'Juego', Icon: Gamepad2, badge: objGameCount }]
+                    : []),
+                  { id: 'notas', label: 'Notas', Icon: StickyNote, badge: linkedNotesCount },
+                ];
+                return (
+                  <div
+                    role="tablist"
+                    aria-label="Secciones del objeto"
+                    data-testid="object-inspector-tabs"
+                    className="grid gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 sticky top-0 z-10"
+                    style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
+                  >
+                    {tabs.map(({ id, label, Icon, badge }) => {
+                      const active = inspectorTab === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          data-testid={`inspector-tab-${id}`}
+                          onClick={() => setInspectorTab(id)}
+                          className={`h-7 px-1 rounded-md text-[10.5px] font-medium flex items-center justify-center gap-1 transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-white dark:bg-zinc-800 text-sky-700 dark:text-sky-300 font-semibold shadow-xs border border-zinc-200/80 dark:border-zinc-700'
+                              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-white/60 dark:hover:bg-zinc-800/60 border border-transparent'
+                          }`}
+                        >
+                          <Icon className="w-3 h-3 shrink-0" />
+                          <span>{label}</span>
+                          {typeof badge === 'number' && badge > 0 && (
+                            <span
+                              className={`px-1 rounded-full text-[9.5px] font-mono-num font-bold leading-tight ${
+                                id === 'juego'
+                                  ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                  : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                              }`}
+                            >
+                              {badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              {/* TAB: FORMA */}
+              {inspectorTab === 'forma' && (
+                <div className="space-y-3">
               {/* Punto coordinates OR Segmento endpoints OR Standard Pos/Size/Rot */}
               {isPunto ? (
                 <div className="space-y-2">
@@ -2610,9 +3124,10 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
               />
 
               {/* Vertices & Extrusion (2D, Extruded, 3D primitives, or Malla) */}
-              {(pl2 ||
-                (isEx && !is2DMode) ||
-                (!is2DMode && obj.tipo !== 'Punto' && obj.tipo !== 'Segmento')) && (
+              {!obj.npc?.enabled &&
+                (pl2 ||
+                  (isEx && !is2DMode) ||
+                  (!is2DMode && obj.tipo !== 'Punto' && obj.tipo !== 'Segmento')) && (
                 <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5">
                   <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                     {is2DMode ? 'Nodos y división' : 'Nodos, caras y división'}
@@ -2729,9 +3244,16 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                 </div>
               )}
 
+              <MathMetricsBox obj={obj} is2DMode={is2DMode} />
+                </div>
+              )}
+
+              {/* TAB: ASPECTO */}
+              {inspectorTab === 'aspecto' && (
+                <div className="space-y-2.5">
               {/* Surface Fill (Patterns & Images) */}
-              {obj.hasFaces && (
-                <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+              {obj.hasFaces && !obj.npc?.enabled && (
+                <div className="space-y-2">
                   <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                     Relleno de superficie
                   </div>
@@ -2845,8 +3367,8 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                 </div>
               )}
 
-              {/* Color, Wireframe, Collision, Lock, Actions */}
-              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
+              {/* Color, Wireframe, Show dims, Shadow, Material & PBR */}
+              <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <label className="flex items-center gap-2 text-xs">
                     <input
@@ -2996,24 +3518,28 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                   </div>
                 )}
 
-                {!is2DMode && !isPS && obj.hasFaces && (
+                {!is2DMode && !isPS && obj.hasFaces && !obj.npc?.enabled && (
                   <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                         Material 3D
                       </span>
-                      {(Math.abs((obj.opacity ?? 1) - 1) > 0.005 ||
+                      {(obj.surfaceEffect !== 'none' ||
+                        !!obj.pbr ||
+                        Math.abs((obj.opacity ?? 1) - 1) > 0.005 ||
                         Math.round(obj.shininess ?? 40) !== 40 ||
                         (obj.specularColor || '#ffffff').toLowerCase() !== '#ffffff') && (
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            props.onClearObjPbr();
                             props.onUpdateObjMaterial({
                               opacity: 1,
                               shininess: 40,
                               specularColor: '#ffffff',
-                            })
-                          }
+                              surfaceEffect: 'none',
+                            });
+                          }}
                           className="text-[10.5px] text-sky-600 dark:text-sky-400 hover:underline"
                         >
                           Restablecer
@@ -3036,6 +3562,7 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                               opacity: preset.opacity,
                               shininess: preset.shininess,
                               specularColor: preset.specularColor,
+                              surfaceEffect: 'none',
                             })
                           }
                           className="px-1.5 py-1 rounded border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-[10.5px] font-medium truncate"
@@ -3043,6 +3570,68 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                           {preset.label}
                         </button>
                       ))}
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Superficie animada (Modo Jugar)
+                      </span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="surface-effect-water-btn"
+                          onClick={() =>
+                            props.onUpdateObjMaterial({
+                              surfaceEffect: 'water',
+                              opacity: 0.65,
+                              shininess: 95,
+                              specularColor: '#bae6fd',
+                              co: '#0ea5e9',
+                              col: false,
+                            })
+                          }
+                          className={`px-2 py-1.5 rounded border text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                            obj.surfaceEffect === 'water'
+                              ? 'border-sky-500 bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                              : 'border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-sky-50 dark:hover:bg-sky-950/40 text-zinc-700 dark:text-zinc-200'
+                          }`}
+                        >
+                          <Waves className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                          <span>Agua</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="surface-effect-lava-btn"
+                          onClick={() =>
+                            props.onUpdateObjMaterial({
+                              surfaceEffect: 'lava',
+                              opacity: 1,
+                              shininess: 35,
+                              specularColor: '#fde047',
+                              co: '#ea580c',
+                              col: false,
+                            })
+                          }
+                          className={`px-2 py-1.5 rounded border text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                            obj.surfaceEffect === 'lava'
+                              ? 'border-orange-500 bg-orange-500/20 text-orange-700 dark:text-orange-300'
+                              : 'border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-orange-50 dark:hover:bg-orange-950/40 text-zinc-700 dark:text-zinc-200'
+                          }`}
+                        >
+                          <Flame className="w-3.5 h-3.5 text-orange-500 shrink-0" />
+                          <span>Lava</span>
+                        </button>
+                      </div>
+                      {obj.surfaceEffect === 'water' && (
+                        <p className="text-[10.5px] text-sky-700 dark:text-sky-300">
+                          Podés entrar al agua y nadar manteniendo Espacio en Modo Jugar.
+                        </p>
+                      )}
+                      {obj.surfaceEffect === 'lava' && (
+                        <p className="text-[10.5px] text-orange-700 dark:text-orange-300">
+                          Si tocás la lava en Modo Jugar te quemarás y volverás al inicio.
+                        </p>
+                      )}
                     </div>
 
                     <label className="block space-y-1">
@@ -3109,21 +3698,659 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                         {obj.specularColor || '#ffffff'}
                       </span>
                     </div>
+
+                    {/* PBR Textures & Physical Materials */}
+                    <div
+                      data-testid="pbr-section"
+                      className="pt-2 border-t border-zinc-200/80 dark:border-zinc-800 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                          Texturas y materiales PBR
+                        </span>
+                        {obj.pbr && (
+                          <button
+                            type="button"
+                            data-testid="pbr-clear-btn"
+                            onClick={props.onClearObjPbr}
+                            className="text-[10.5px] text-zinc-500 hover:text-red-500 hover:underline"
+                          >
+                            Quitar PBR
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1">
+                        {PBR_PRESETS.map((preset) => {
+                          const active = obj.pbr?.preset === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              data-testid={`pbr-preset-${preset.id}`}
+                              disabled={objBlocked}
+                              onClick={() => props.onApplyPbrPreset(preset.id)}
+                              className={`px-1.5 py-1 rounded border text-[10.5px] font-medium flex items-center gap-1 transition-colors disabled:opacity-45 ${
+                                active
+                                  ? 'border-sky-400 bg-sky-50 dark:bg-sky-950/45 text-sky-700 dark:text-sky-300 font-semibold'
+                                  : 'border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200'
+                              }`}
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full border border-black/20 dark:border-white/25 shrink-0"
+                                style={{ backgroundColor: preset.swatch }}
+                              />
+                              <span className="truncate">{preset.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {obj.pbr?.preset === 'skin' && (
+                        <div className="p-1.5 rounded border border-amber-500/30 bg-amber-50/50 dark:bg-amber-950/20 space-y-1">
+                          <div className="text-[10.5px] font-medium text-amber-800 dark:text-amber-300">
+                            Tono de piel humana
+                          </div>
+                          <div className="grid grid-cols-6 gap-1">
+                            {SKIN_TONES.map((tone) => {
+                              const selected =
+                                (obj.pbr?.skinTone || obj.co).toLowerCase() ===
+                                tone.color.toLowerCase();
+                              return (
+                                <button
+                                  key={tone.id}
+                                  type="button"
+                                  data-testid={`skin-tone-${tone.id}`}
+                                  title={tone.label}
+                                  onClick={() =>
+                                    props.onUpdateObjPbr({
+                                      preset: 'skin',
+                                      skinTone: tone.color,
+                                    })
+                                  }
+                                  className={`h-5 rounded border transition-transform ${
+                                    selected
+                                      ? 'border-sky-500 ring-2 ring-sky-400/50 scale-105'
+                                      : 'border-black/20 dark:border-white/25 hover:scale-105'
+                                  }`}
+                                  style={{ backgroundColor: tone.color }}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {(() => {
+                        const presetDef = getPbrPresetDef(obj.pbr?.preset);
+                        const metalVal =
+                          obj.pbr?.metalness ?? presetDef?.metalness ?? 0;
+                        const roughVal =
+                          obj.pbr?.roughness ??
+                          presetDef?.roughness ??
+                          Math.max(0.04, 1 - ((obj.shininess ?? 40) / 100) * 0.94);
+                        const normScaleVal =
+                          obj.pbr?.normalScale ?? presetDef?.normalScale ?? 1;
+                        const repeatVal =
+                          obj.pbr?.repeat ?? presetDef?.repeat ?? 1;
+
+                        return (
+                          <div className="space-y-1.5">
+                            <label className="block space-y-0.5">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="text-zinc-600 dark:text-zinc-300">
+                                  Metalicidad
+                                </span>
+                                <span className="font-mono-num text-zinc-500 dark:text-zinc-400">
+                                  {Math.round(metalVal * 100)}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                data-testid="pbr-metalness-slider"
+                                min={0}
+                                max={100}
+                                step={2}
+                                value={Math.round(metalVal * 100)}
+                                onChange={(e) =>
+                                  props.onUpdateObjPbr({
+                                    metalness: Number(e.target.value) / 100,
+                                  })
+                                }
+                                className="w-full accent-sky-500 cursor-pointer h-1.5"
+                              />
+                            </label>
+
+                            <label className="block space-y-0.5">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="text-zinc-600 dark:text-zinc-300">
+                                  Rugosidad (Roughness)
+                                </span>
+                                <span className="font-mono-num text-zinc-500 dark:text-zinc-400">
+                                  {Math.round(roughVal * 100)}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                data-testid="pbr-roughness-slider"
+                                min={4}
+                                max={100}
+                                step={2}
+                                value={Math.round(roughVal * 100)}
+                                onChange={(e) =>
+                                  props.onUpdateObjPbr({
+                                    roughness: Number(e.target.value) / 100,
+                                  })
+                                }
+                                className="w-full accent-sky-500 cursor-pointer h-1.5"
+                              />
+                            </label>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <label className="block space-y-0.5">
+                                <div className="flex items-center justify-between text-[10.5px]">
+                                  <span className="text-zinc-500 dark:text-zinc-400">
+                                    Relieve
+                                  </span>
+                                  <span className="font-mono-num text-zinc-500 dark:text-zinc-400">
+                                    {Math.round(normScaleVal * 100)}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  data-testid="pbr-normalscale-slider"
+                                  min={0}
+                                  max={200}
+                                  step={10}
+                                  value={Math.round(normScaleVal * 100)}
+                                  onChange={(e) =>
+                                    props.onUpdateObjPbr({
+                                      normalScale: Number(e.target.value) / 100,
+                                    })
+                                  }
+                                  className="w-full accent-sky-500 cursor-pointer h-1.5"
+                                />
+                              </label>
+                              <label className="block space-y-0.5">
+                                <div className="flex items-center justify-between text-[10.5px]">
+                                  <span className="text-zinc-500 dark:text-zinc-400">
+                                    Escala UV
+                                  </span>
+                                  <span className="font-mono-num text-zinc-500 dark:text-zinc-400">
+                                    {repeatVal.toFixed(1)}x
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  data-testid="pbr-repeat-slider"
+                                  min={0.5}
+                                  max={8}
+                                  step={0.5}
+                                  value={repeatVal}
+                                  onChange={(e) =>
+                                    props.onUpdateObjPbr({
+                                      repeat: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-full accent-sky-500 cursor-pointer h-1.5"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        );
+                      })()}
+
+                      <div className="space-y-1 pt-1">
+                        <div className="text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400">
+                          Mapas PBR propios (PNG / JPG)
+                        </div>
+                        {PBR_TEXTURE_SLOTS.map(({ slot, label, hint }) => {
+                          const assignedId = obj.pbr?.[slot] || null;
+                          const assignedName = assignedId
+                            ? snapshot.images.find((im) => im.id === assignedId)?.name ||
+                              'Cargado'
+                            : null;
+                          return (
+                            <div
+                              key={slot}
+                              className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded border border-zinc-200 dark:border-zinc-700/80 bg-zinc-50/70 dark:bg-zinc-800/50 text-[10.5px]"
+                              title={hint}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="font-medium text-zinc-700 dark:text-zinc-200 truncate">
+                                  {label}
+                                </div>
+                                {assignedName && (
+                                  <div className="text-[10px] text-emerald-600 dark:text-emerald-400 truncate">
+                                    {assignedName}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {snapshot.images.length > 0 && (
+                                  <select
+                                    aria-label={`Elegir mapa ${label}`}
+                                    value={assignedId || ''}
+                                    onChange={(e) =>
+                                      props.onSetPbrMapId(
+                                        slot,
+                                        e.target.value || null
+                                      )
+                                    }
+                                    className="max-w-[74px] px-1 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-[10px]"
+                                  >
+                                    <option value="">Auto</option>
+                                    {snapshot.images.map((im) => (
+                                      <option key={im.id} value={im.id}>
+                                        {im.name.slice(0, 14)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                                <label className="px-1.5 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 flex items-center gap-1 cursor-pointer">
+                                  <Upload className="w-2.5 h-2.5 text-sky-500" />
+                                  <span>Subir</span>
+                                  <input
+                                    type="file"
+                                    data-testid={`pbr-upload-${slot}`}
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      e.target.value = '';
+                                      if (f) props.onUploadPbrMap(slot, f);
+                                    }}
+                                  />
+                                </label>
+                                {assignedId && (
+                                  <button
+                                    type="button"
+                                    title={`Quitar ${label}`}
+                                    onClick={() => props.onSetPbrMapId(slot, null)}
+                                    className="p-0.5 rounded text-zinc-400 hover:text-red-500"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
 
-                {!isPS && !is2DMode && (
-                  <label className="flex items-center gap-2 text-xs cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={obj.col}
-                      onChange={(e) => props.onSetObjCollision(e.target.checked)}
-                      className="accent-sky-500"
-                    />
-                    <span>🧱 Tiene colisión (al caminar)</span>
-                  </label>
-                )}
+              </div>
+                </div>
+              )}
 
+              {/* TAB: JUEGO */}
+              {inspectorTab === 'juego' && !isPS && !is2DMode && (
+                  <div className="space-y-2">
+                    <label className="flex items-center gap-2 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={obj.col}
+                        onChange={(e) => props.onSetObjCollision(e.target.checked)}
+                        className="accent-sky-500"
+                      />
+                      <span>🧱 Tiene colisión (al caminar)</span>
+                    </label>
+                    <label
+                      className="flex items-center gap-2 text-xs cursor-pointer"
+                      title="Al acercarte en Modo Jugar a una superficie a 90°, el personaje trepa automáticamente hacia arriba"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={!!obj.climbable}
+                        onChange={(e) => props.onSetObjClimbable(e.target.checked)}
+                        className="accent-amber-500"
+                      />
+                      <span>🪜 Escalable / Escalera vertical</span>
+                    </label>
+                    <label
+                      className="flex items-center gap-2 text-xs cursor-pointer"
+                      title="En Modo Jugar, si el jugador toca este objeto pierde 1 corazón"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={!!obj.hazard}
+                        onChange={(e) => props.onSetObjHazard(e.target.checked)}
+                        className="accent-rose-500"
+                      />
+                      <span>💔 Quita 1 corazón al tocar (Trampa / Daño)</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={!!obj.dyn}
+                        onChange={(e) => props.onSetObjDynamic(e.target.checked)}
+                        className="accent-emerald-500"
+                      />
+                      <span>⚽ Empujable / Física dinámica (en Jugar)</span>
+                    </label>
+                    {obj.dyn && (
+                      <div className="p-2 rounded border border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-950/20 space-y-2">
+                        <label className="block space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-zinc-600 dark:text-zinc-300">
+                            <span>Masa</span>
+                            <span className="font-mono-num">{fmt(obj.mass ?? 1, 1)} kg</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.2}
+                            max={25}
+                            step={0.2}
+                            value={obj.mass ?? 1}
+                            onChange={(e) =>
+                              props.onUpdateObjPhysics({
+                                mass: Number(e.target.value),
+                              })
+                            }
+                            className="w-full accent-emerald-500 cursor-pointer h-1.5"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-zinc-600 dark:text-zinc-300">
+                            <span>Rebote</span>
+                            <span className="font-mono-num">
+                              {Math.round((obj.bounce ?? 0.35) * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={0.9}
+                            step={0.05}
+                            value={obj.bounce ?? (obj.tipo === 'Esfera' ? 0.45 : 0.15)}
+                            onChange={(e) =>
+                              props.onUpdateObjPhysics({
+                                bounce: Number(e.target.value),
+                              })
+                            }
+                            className="w-full accent-emerald-500 cursor-pointer h-1.5"
+                          />
+                        </label>
+                        <p className="text-[10.5px] text-zinc-500 dark:text-zinc-400 leading-snug">
+                          Caminá contra el objeto o presioná{' '}
+                          <span className="font-mono-num font-semibold">F</span> en Jugar para empujarlo.
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Animated Walking & Talking NPC Behavior (shown first for NPCs) */}
+                    {obj.npc?.enabled && (
+                      <NpcBehaviorPanel
+                        obj={obj}
+                        blocked={objBlocked}
+                        snapshot={snapshot}
+                        onSetNpc={props.onSetObjNpc}
+                        onAddWaypointHere={props.onAddNpcWaypointHere}
+                        onTogglePlaceWaypoint={props.onToggleNpcPlaceWaypoint}
+                        onTogglePreview={props.onToggleNpcPreview}
+                      />
+                    )}
+
+                    {/* Collectible Item (Coin, Key, Gem, Custom) */}
+                    {!obj.npc?.enabled && (
+                      <CollectibleBehaviorPanel
+                        target={{ kind: 'obj', obj }}
+                        blocked={objBlocked}
+                        snapshot={snapshot}
+                        onSetCollectible={props.onSetObjCollectible}
+                        onReplaceObjMesh={props.onReplaceObjCollectibleMesh}
+                      />
+                    )}
+
+                    {/* RTS Gatherable Resource Node */}
+                    {!obj.npc?.enabled && (
+                      <div className="p-2.5 rounded-lg border border-emerald-200/90 dark:border-emerald-900/70 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="flex items-center gap-1.5 text-[11.5px] font-semibold text-emerald-800 dark:text-emerald-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={!!obj.resourceNode?.enabled}
+                              disabled={objBlocked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  props.onUpdateObjResourceNode({
+                                    enabled: true,
+                                    resourceType: obj.resourceNode?.resourceType || 'wood',
+                                  });
+                                } else {
+                                  props.onClearObjResourceNode();
+                                }
+                              }}
+                              className="accent-emerald-600"
+                            />
+                            <span>Recurso recolectable (RTS)</span>
+                          </label>
+                          {obj.resourceNode?.enabled && (
+                            <button
+                              type="button"
+                              disabled={objBlocked}
+                              onClick={props.onClearObjResourceNode}
+                              className="text-[10px] text-rose-600 dark:text-rose-400 hover:underline"
+                            >
+                              Quitar
+                            </button>
+                          )}
+                        </div>
+                        {obj.resourceNode?.enabled && (
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-4 gap-1">
+                              {RTS_RESOURCE_TYPES.map((rt: RtsResourceType) => {
+                                const m = RTS_RESOURCE_META[rt];
+                                const active = obj.resourceNode?.resourceType === rt;
+                                return (
+                                  <button
+                                    key={rt}
+                                    type="button"
+                                    disabled={objBlocked}
+                                    onClick={() => props.onUpdateObjResourceNode({ resourceType: rt })}
+                                    className={`px-1 py-1 rounded text-[10.5px] font-medium border transition-colors ${
+                                      active
+                                        ? 'border-emerald-500 bg-emerald-600 text-white'
+                                        : 'border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
+                                    }`}
+                                  >
+                                    {m.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5 text-[10.5px]">
+                              <label className="space-y-0.5">
+                                <span className="text-zinc-500 dark:text-zinc-400">Stock máx</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={9999}
+                                  disabled={objBlocked}
+                                  value={obj.resourceNode.maxAmount}
+                                  onChange={(e) =>
+                                    props.onUpdateObjResourceNode({
+                                      maxAmount: Math.max(1, Number(e.target.value) || 1),
+                                    })
+                                  }
+                                  className="w-full font-mono-num px-1.5 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                                />
+                              </label>
+                              <label className="space-y-0.5">
+                                <span className="text-zinc-500 dark:text-zinc-400">Por golpe</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={obj.resourceNode.maxAmount}
+                                  disabled={objBlocked}
+                                  value={obj.resourceNode.yieldPerHit}
+                                  onChange={(e) =>
+                                    props.onUpdateObjResourceNode({
+                                      yieldPerHit: Math.max(1, Number(e.target.value) || 1),
+                                    })
+                                  }
+                                  className="w-full font-mono-num px-1.5 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                                />
+                              </label>
+                              <label className="space-y-0.5">
+                                <span className="text-zinc-500 dark:text-zinc-400">Reapar. (s)</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={600}
+                                  disabled={objBlocked}
+                                  value={obj.resourceNode.respawnSec}
+                                  onChange={(e) =>
+                                    props.onUpdateObjResourceNode({
+                                      respawnSec: Math.max(0, Number(e.target.value) || 0),
+                                    })
+                                  }
+                                  className="w-full font-mono-num px-1.5 py-0.5 rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                                />
+                              </label>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Object Motion & Keyframes */}
+                    <MotionBehaviorPanel
+                      target={{ kind: 'obj', obj }}
+                      blocked={objBlocked}
+                      snapshot={snapshot}
+                      onSetMotionPreset={props.onSetObjMotionPreset}
+                      onSetMotion={props.onSetObjMotion}
+                      onCaptureKeyframe={props.onCaptureObjMotionKeyframe}
+                      onGoToKeyframe={props.onGoToObjMotionKeyframe}
+                      onDeleteKeyframe={props.onDeleteObjMotionKeyframe}
+                      onTogglePreview={() => props.onToggleObjMotionPreview(obj.uid)}
+                      onSelectObjectByUid={props.onSelectObjectByUid}
+                      onSelectGroupById={props.onSelectGroupById}
+                    />
+
+                    {/* Triggers & Actions (Godot signals / Scratch events) */}
+                    <TriggersBehaviorPanel
+                      target={{ kind: 'obj', obj }}
+                      blocked={objBlocked}
+                      snapshot={snapshot}
+                      onSetTriggerZone={props.onSetObjTriggerZone}
+                      onSetTriggers={props.onSetObjTriggers}
+                      onSelectObjectByUid={props.onSelectObjectByUid}
+                      onSelectGroupById={props.onSelectGroupById}
+                    />
+
+                    {/* Driveable Vehicle Behavior */}
+                    {!obj.npc?.enabled && (
+                      <VehicleBehaviorPanel
+                        target={{ kind: 'obj', obj }}
+                        blocked={objBlocked}
+                        snapshot={snapshot}
+                        onSetVehicle={props.onSetObjVehicle}
+                      />
+                    )}
+
+                    {/* Animated Walking & Talking NPC Behavior (toggle when not yet enabled) */}
+                    {!obj.npc?.enabled && (
+                      <NpcBehaviorPanel
+                        obj={obj}
+                        blocked={objBlocked}
+                        snapshot={snapshot}
+                        onSetNpc={props.onSetObjNpc}
+                        onAddWaypointHere={props.onAddNpcWaypointHere}
+                        onTogglePlaceWaypoint={props.onToggleNpcPlaceWaypoint}
+                        onTogglePreview={props.onToggleNpcPreview}
+                      />
+                    )}
+                  </div>
+              )}
+
+              {/* TAB: NOTAS */}
+              {inspectorTab === 'notas' && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
+                      <StickyNote className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Notas adhesivas 3D</span>
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {snapshot.noteCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={props.onOpenNotesPanel}
+                          className="px-1.5 py-0.5 rounded border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-[10.5px]"
+                        >
+                          Todas
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => props.onAddNoteToObject(obj.uid)}
+                        className="px-2 py-0.5 rounded border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-[11px] font-medium flex items-center gap-1"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Agregar nota</span>
+                      </button>
+                    </div>
+                  </div>
+                  {snapshot.notes.filter((n) => n.targetUid === obj.uid).length === 0 ? (
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 py-2">
+                      Este objeto todavía no tiene notas vinculadas. Podés agregar una para dejar indicaciones o medidas.
+                    </p>
+                  ) : (
+                    snapshot.notes
+                      .filter((n) => n.targetUid === obj.uid)
+                      .map((n) => {
+                        const swatch =
+                          STICKY_NOTE_COLORS.find((c) => c.id === n.color)?.swatch ??
+                          'bg-amber-400';
+                        return (
+                          <div
+                            key={n.id}
+                            className="flex items-center gap-1.5 px-2 py-1 rounded border border-zinc-200 dark:border-zinc-700/80 bg-zinc-50 dark:bg-zinc-800/60"
+                          >
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${swatch}`} />
+                            <button
+                              type="button"
+                              onClick={() => props.onSelectNote(n.id)}
+                              className="flex-1 min-w-0 text-left text-[11.5px] truncate hover:underline"
+                            >
+                              {n.text.trim() || 'Nota vacía (clic para editar)'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => props.onSetNoteMinimized(n.id, !n.minimized)}
+                              title={
+                                n.minimized
+                                  ? 'Expandir nota en la escena 3D'
+                                  : 'Minimizar y ocultar dentro del objeto'
+                              }
+                              className="p-0.5 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 shrink-0"
+                            >
+                              {n.minimized ? (
+                                <Maximize2 className="w-3 h-3" />
+                              ) : (
+                                <Minimize2 className="w-3 h-3" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => props.onDeleteNote(n.id)}
+                              title="Eliminar nota"
+                              className="p-0.5 text-zinc-400 hover:text-red-500 shrink-0"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        );
+                      })
+                  )}
+                </div>
+              )}
+
+              {/* Pinned object quick actions */}
+              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5">
                 <button
                   type="button"
                   onClick={props.onToggleLock}
@@ -3173,83 +4400,6 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
                   </button>
                 </div>
               </div>
-
-              {/* Linked 3D Sticky Notes */}
-              <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
-                    <StickyNote className="w-3.5 h-3.5 text-amber-500" />
-                    <span>Notas adhesivas 3D</span>
-                  </span>
-                  <div className="flex items-center gap-1">
-                    {snapshot.noteCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={props.onOpenNotesPanel}
-                        className="px-1.5 py-0.5 rounded border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-[10.5px]"
-                      >
-                        Todas
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => props.onAddNoteToObject(obj.uid)}
-                      className="px-2 py-0.5 rounded border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-[11px] font-medium flex items-center gap-1"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Agregar nota</span>
-                    </button>
-                  </div>
-                </div>
-                {snapshot.notes
-                  .filter((n) => n.targetUid === obj.uid)
-                  .map((n) => {
-                    const swatch =
-                      STICKY_NOTE_COLORS.find((c) => c.id === n.color)?.swatch ??
-                      'bg-amber-400';
-                    return (
-                      <div
-                        key={n.id}
-                        className="flex items-center gap-1.5 px-2 py-1 rounded border border-zinc-200 dark:border-zinc-700/80 bg-zinc-50 dark:bg-zinc-800/60"
-                      >
-                        <span className={`w-2 h-2 rounded-full shrink-0 ${swatch}`} />
-                        <button
-                          type="button"
-                          onClick={() => props.onSelectNote(n.id)}
-                          className="flex-1 min-w-0 text-left text-[11.5px] truncate hover:underline"
-                        >
-                          {n.text.trim() || 'Nota vacía (clic para editar)'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => props.onSetNoteMinimized(n.id, !n.minimized)}
-                          title={
-                            n.minimized
-                              ? 'Expandir nota en la escena 3D'
-                              : 'Minimizar y ocultar dentro del objeto'
-                          }
-                          className="p-0.5 text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 shrink-0"
-                        >
-                          {n.minimized ? (
-                            <Maximize2 className="w-3 h-3" />
-                          ) : (
-                            <Minimize2 className="w-3 h-3" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => props.onDeleteNote(n.id)}
-                          title="Eliminar nota"
-                          className="p-0.5 text-zinc-400 hover:text-red-500 shrink-0"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    );
-                  })}
-              </div>
-
-              <MathMetricsBox obj={obj} is2DMode={is2DMode} />
             </>
           )}
         </div>
