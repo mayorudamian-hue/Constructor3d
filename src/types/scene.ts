@@ -1512,6 +1512,20 @@ export type LogicNodeKind =
   | 'event_collect_item'
   | 'event_play_start'
   | 'event_key_press'
+  | 'event_exit_zone'
+  | 'event_timer'
+  | 'event_quest_done'
+  | 'event_lose_life'
+  | 'cond_is_unlocked'
+  | 'act_teleport'
+  | 'act_move_obj'
+  | 'act_damage'
+  | 'act_heal'
+  | 'act_give_item'
+  | 'act_complete_quest'
+  | 'act_unlock'
+  | 'act_restart'
+  | 'act_wait'
   | 'cond_has_key'
   | 'cond_has_item'
   | 'cond_score_gte'
@@ -1553,6 +1567,13 @@ export interface LogicNodeConfig {
   npcBehavior?: 'chase' | 'follow' | 'idle';
   paymentKind?: NpcPaymentKind;
   hurtOnTouch?: boolean;
+  repeat?: boolean;
+  moveX?: number;
+  moveY?: number;
+  moveZ?: number;
+  moveOp?: TriggerTargetOp;
+  itemKind?: CollectibleKind;
+  goalTargetName?: string;
 }
 
 export interface LogicNodeDef {

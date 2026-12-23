@@ -24,6 +24,7 @@ import type {
   LevelSerialized,
   LevelSummaryView,
   LogicGraphDef,
+  TriggerTargetOp,
   LogicNodeDef,
   LogicNodeKind,
   LogicPortId,
@@ -307,6 +308,7 @@ import {
   LOGIC_TEMPLATES,
   makeLogicId,
   normalizeLogicGraphs,
+  getLogicNodeDef,
 } from '../utils/logicGraph';
 import {
   computeAtmosphereAppearance,
@@ -577,6 +579,8 @@ export interface EngineCallbacks {
 
 const MAXH = 30;
 const RAD = 0.25;
+
+type LogicEventCtx = { objId?: string; objName?: string; itemName?: string; keyName?: string };
 
 export class SceneEngine {
   private container: HTMLElement;
@@ -943,6 +947,11 @@ export class SceneEngine {
   >();
   private playLogicOrigNpcTriggers = new Map<string, NpcTriggerRule[] | undefined>();
   private playLogicOpenedDialogue = false;
+  private playLogicDelayed: { left: number; graphId: string; nodeId: string; ctx?: LogicEventCtx }[] = [];
+  private playLogicPending: { kind: LogicNodeKind; ctx?: LogicEventCtx }[] = [];
+  private playLogicTimers = new Map<string, number>();
+  private playLogicQuestIds = new Set<string>();
+  private playLogicMessageAt = -1;
   private playVisitedCheckpointIds = new Set<string>();
   private playActiveCheckpointId: string | null = null;
   private playSpawnPos = new THREE.Vector3(2, 0, -0.5);
@@ -5523,6 +5532,7 @@ export class SceneEngine {
   private grantQuestCompletion(q: PlayQuestDef): void {
     if (this.playCompletedQuestIds.has(q.id)) return;
     this.playCompletedQuestIds.add(q.id);
+    this.playLogicPending.push({ kind: 'event_quest_done', ctx: { objName: q.title } });
 
     const rewardParts: string[] = [];
     if (q.rewardScore && q.rewardScore > 0) {
@@ -6095,6 +6105,29 @@ export class SceneEngine {
     const gid = this.parseGroupKey(id);
     if (gid === null) return null;
     return this.grupos.find((g) => g.id === gid) || null;
+  }
+
+  private resetPlayLogicState(): void {
+    this.playLogicOrigNpcTriggers.forEach((orig, objId) => {
+      const target = this.objs.find((x) => x.id === objId);
+      if (target?.npc) target.npc.triggers = orig;
+    });
+    this.playLogicOrigNpcTriggers.clear();
+    this.playLogicOnceNodeIds.clear();
+    this.playLogicInsideObjIds.clear();
+    this.playLogicCooldowns.clear();
+    this.playLogicNpcModes.clear();
+    this.playLogicTimers.clear();
+    this.playLogicDelayed = [];
+    this.playLogicPending = [];
+    this.playLogicOpenedDialogue = false;
+    if (this.playLogicQuestIds.size) {
+      this.playHud = {
+        ...this.playHud,
+        quests: (this.playHud.quests || []).filter((q) => !this.playLogicQuestIds.has(q.id)),
+      };
+      this.playLogicQuestIds.clear();
+    }
   }
 
   private resetPlayTriggerAndMotionState(resetProgression: boolean): void {
@@ -7198,12 +7231,8 @@ export class SceneEngine {
     this.emitPlayTelemetry(true, 0, 'none', false);
     soundEngine.setSettings(this.soundSettings);
     soundEngine.startAmbience(this.environment.preset, false);
-    this.playLogicOnceNodeIds.clear();
-    this.playLogicInsideObjIds.clear();
-    this.playLogicCooldowns.clear();
-    this.playLogicNpcModes.clear();
-    this.playLogicOrigNpcTriggers.clear();
-    this.playLogicOpenedDialogue = false;
+    this.playLogicQuestIds.clear();
+    this.resetPlayLogicState();
     this.firePlayLogicEvent('event_play_start');
     this.needsRender = true;
     this.emitState();
@@ -7257,6 +7286,8 @@ export class SceneEngine {
     }
 
     this.resetPlayTriggerAndMotionState(false);
+    this.resetPlayLogicState();
+    this.playLogicPending.push({ kind: 'event_play_start' });
     this.initPlayNpcs();
     this.initPlayRtsState(true);
     this.playInventoryLevelStart = this.cloneInventoryList(this.playInventory);
@@ -7661,6 +7692,8 @@ export class SceneEngine {
     }
 
     this.resetPlayTriggerAndMotionState(!currentLevelOnly);
+    this.resetPlayLogicState();
+    this.playLogicPending.push({ kind: 'event_play_start' });
     this.playActiveDialogue = null;
     this.initPlayNpcs();
     this.initPlayRtsState();
@@ -8503,6 +8536,7 @@ export class SceneEngine {
   ): 'gameover' | 'damaged' {
     const nextLives = Math.max(0, this.playModeState.lives - amount);
     this.playModeState.lives = nextLives;
+    if (nextLives > 0) this.playLogicPending.push({ kind: 'event_lose_life' });
     this.playDamageCooldown = 1.25;
     this.playDamageFlashTimer = 0.55;
     this.playCamShake.addImpact(0.78, 'damage');
@@ -9549,12 +9583,6 @@ export class SceneEngine {
             objId: o.id,
           });
         }
-        this.firePlayLogicEvent('event_collect_item', {
-          objId: o.id,
-          objName: o.nombre,
-          itemName: coll.kind === 'key' ? (coll.keyName || o.nombre || 'Llave') : o.nombre,
-          keyName: coll.kind === 'key' ? (coll.keyName || o.nombre || 'Llave') : undefined,
-        });
         if (shouldAddToInv) {
           const invName =
             coll.kind === 'key'
@@ -9584,6 +9612,12 @@ export class SceneEngine {
             });
           }
         }
+        this.firePlayLogicEvent('event_collect_item', {
+          objId: o.id,
+          objName: o.nombre,
+          itemName: coll.kind === 'key' ? (coll.keyName || o.nombre || 'Llave') : o.nombre,
+          keyName: coll.kind === 'key' ? (coll.keyName || o.nombre || 'Llave') : undefined,
+        });
         const targetVar = (coll.varName || '').trim();
         if (targetVar) {
           const delta =
@@ -31778,8 +31812,10 @@ export class SceneEngine {
     dt: number,
     interactPressed: boolean
   ): { endedFrame: boolean; stateDirty: boolean } {
+    let stateDirty = false;
+    const done = { endedFrame: true, stateDirty: true };
     if (!this.playModeState.active || this.logicGraphs.length === 0) {
-      return { endedFrame: false, stateDirty: false };
+      return { endedFrame: false, stateDirty };
     }
     this.playLogicCooldowns.forEach((v, k) => {
       const next = v - dt;
@@ -31787,80 +31823,110 @@ export class SceneEngine {
       else this.playLogicCooldowns.set(k, next);
     });
 
-    const watchedZoneIds = new Set<string>();
-    const watchedKeyIds = new Set<string>();
-    let hasAnyZone = false;
-    let hasAnyKey = false;
+    // Eventos generados por el propio juego (daño, misión, reinicio)
+    for (const ev of this.playLogicPending.splice(0)) {
+      const res = this.firePlayLogicEvent(ev.kind, ev.ctx);
+      if (res.stateDirty) stateDirty = true;
+      if (res.endedFrame) return done;
+    }
+
+    // Bloques «Esperar»
+    this.playLogicDelayed.forEach((d) => (d.left -= dt));
+    const ready = this.playLogicDelayed.filter((d) => d.left <= 0);
+    this.playLogicDelayed = this.playLogicDelayed.filter((d) => d.left > 0);
+    for (const d of ready) {
+      const g = this.logicGraphs.find((x) => x.id === d.graphId);
+      const node = g?.nodes.find((n) => n.id === d.nodeId);
+      if (!g?.enabled || !node) continue;
+      const res = this.runLogicFrom(g, node, d.ctx, true);
+      if (res.stateDirty) stateDirty = true;
+      if (res.endedFrame) return done;
+    }
+
+    // Temporizadores
     for (const g of this.logicGraphs) {
       if (!g.enabled) continue;
       for (const n of g.nodes) {
-        if (n.kind === 'event_enter_zone') {
-          if (n.config.targetObjId) watchedZoneIds.add(n.config.targetObjId);
-          else hasAnyZone = true;
+        if (n.kind !== 'event_timer') continue;
+        const every = Math.max(0.5, Number(n.config.value) || 10);
+        const t = (this.playLogicTimers.get(n.id) ?? 0) + dt;
+        if (t < every || t === Infinity) {
+          this.playLogicTimers.set(n.id, t);
+          continue;
+        }
+        this.playLogicTimers.set(n.id, n.config.repeat ? 0 : Infinity);
+        const res = this.runLogicFrom(g, n, undefined);
+        if (res.stateDirty) stateDirty = true;
+        if (res.endedFrame) return done;
+      }
+    }
+
+    // Zonas y tecla E (objetos o grupos)
+    const zoneIds = new Set<string>();
+    const keyIds = new Set<string>();
+    let anyZone = false;
+    let anyKey = false;
+    for (const g of this.logicGraphs) {
+      if (!g.enabled) continue;
+      for (const n of g.nodes) {
+        const id = n.config.targetObjId;
+        if (n.kind === 'event_enter_zone' || n.kind === 'event_exit_zone') {
+          if (id) zoneIds.add(id);
+          else anyZone = true;
         } else if (n.kind === 'event_key_press') {
-          if (n.config.targetObjId) watchedKeyIds.add(n.config.targetObjId);
-          else hasAnyKey = true;
+          if (id) keyIds.add(id);
+          else anyKey = true;
         }
       }
     }
-    if (!watchedZoneIds.size && !watchedKeyIds.size && !hasAnyZone && !hasAnyKey) {
-      return { endedFrame: false, stateDirty: false };
+    if (!zoneIds.size && !keyIds.size && !anyZone && !anyKey) {
+      return { endedFrame: false, stateDirty };
     }
 
-    let stateDirty = false;
-    let endedFrame = false;
+    const targets = new Map<string, { name: string; objs: SceneObject[] }>();
     for (const o of this.objs) {
       if (this.playHiddenObjIds.has(o.id) || o.npc?.enabled || o.resourceNode?.enabled) continue;
-      const watchZone = watchedZoneIds.has(o.id) || (hasAnyZone && !!o.isTriggerZone);
-      const watchKey = watchedKeyIds.has(o.id) || (hasAnyKey && !!o.isTriggerZone);
-      if (!watchZone && !watchKey) continue;
+      const gKey = o.g ? this.groupKey(o.g.id) : '';
+      const byGroup = !!gKey && (zoneIds.has(gKey) || keyIds.has(gKey));
+      const isZone = !!(o.isTriggerZone || o.g?.isTriggerZone);
+      if (!byGroup && !zoneIds.has(o.id) && !keyIds.has(o.id) && !((anyZone || anyKey) && isZone)) continue;
+      const key = byGroup ? gKey : o.id;
+      const entry = targets.get(key) ?? { name: byGroup ? o.g!.nombre : o.nombre, objs: [] };
+      entry.objs.push(o);
+      targets.set(key, entry);
+    }
 
-      if (watchZone) {
-        const inside = detectPlayerObjectTriggerOverlap(
-          this.playBody.pos,
-          DEFAULT_PLAY_CONFIG.radius,
-          DEFAULT_PLAY_CONFIG.height,
-          o,
-          o.isTriggerZone ? 0.2 : 0.35
+    for (const [key, t] of targets) {
+      const overlaps = (margin?: number) =>
+        t.objs.some((o) =>
+          detectPlayerObjectTriggerOverlap(
+            this.playBody.pos,
+            DEFAULT_PLAY_CONFIG.radius,
+            DEFAULT_PLAY_CONFIG.height,
+            o,
+            margin ?? (o.isTriggerZone ? 0.2 : 0.35)
+          )
         );
-        const wasInside = this.playLogicInsideObjIds.has(o.id);
-        if (inside && !wasInside) {
-          this.playLogicInsideObjIds.add(o.id);
-          const res = this.firePlayLogicEvent('event_enter_zone', {
-            objId: o.id,
-            objName: o.nombre,
-          });
+      const ctx = { objId: key, objName: t.name };
+      const isZone = t.objs.some((o) => o.isTriggerZone || o.g?.isTriggerZone);
+      if (zoneIds.has(key) || (anyZone && isZone)) {
+        const inside = overlaps();
+        const wasInside = this.playLogicInsideObjIds.has(key);
+        if (inside !== wasInside) {
+          if (inside) this.playLogicInsideObjIds.add(key);
+          else this.playLogicInsideObjIds.delete(key);
+          const res = this.firePlayLogicEvent(inside ? 'event_enter_zone' : 'event_exit_zone', ctx);
           if (res.stateDirty) stateDirty = true;
-          if (res.endedFrame) {
-            endedFrame = true;
-            break;
-          }
-        } else if (!inside && wasInside) {
-          this.playLogicInsideObjIds.delete(o.id);
+          if (res.endedFrame) return done;
         }
       }
-      if (watchKey && interactPressed) {
-        const near = detectPlayerObjectTriggerOverlap(
-          this.playBody.pos,
-          DEFAULT_PLAY_CONFIG.radius,
-          DEFAULT_PLAY_CONFIG.height,
-          o,
-          1.15
-        );
-        if (near) {
-          const res = this.firePlayLogicEvent('event_key_press', {
-            objId: o.id,
-            objName: o.nombre,
-          });
-          if (res.stateDirty) stateDirty = true;
-          if (res.endedFrame) {
-            endedFrame = true;
-            break;
-          }
-        }
+      if (interactPressed && (keyIds.has(key) || (anyKey && isZone)) && overlaps(1.15)) {
+        const res = this.firePlayLogicEvent('event_key_press', ctx);
+        if (res.stateDirty) stateDirty = true;
+        if (res.endedFrame) return done;
       }
     }
-    return { endedFrame, stateDirty };
+    return { endedFrame: false, stateDirty };
   }
 
   private evaluateLogicCondition(node: LogicNodeDef): boolean {
@@ -31898,6 +31964,8 @@ export class SceneEngine {
       }
       case 'cond_lives_gte':
         return this.playModeState.lives >= (c.value ?? 2);
+      case 'cond_is_unlocked':
+        return !!c.targetObjId && this.playUnlockedUseKeys.has(c.targetObjId);
       case 'cond_once':
         if (this.playLogicOnceNodeIds.has(node.id)) return false;
         this.playLogicOnceNodeIds.add(node.id);
@@ -31944,7 +32012,7 @@ export class SceneEngine {
 
   private firePlayLogicEvent(
     eventKind: LogicNodeKind,
-    ctx?: { objId?: string; objName?: string; itemName?: string; keyName?: string }
+    ctx?: LogicEventCtx
   ): { fired: boolean; acted: boolean; endedFrame: boolean; stateDirty: boolean } {
     if (!this.playModeState.active || this.logicGraphs.length === 0) {
       return { fired: false, acted: false, endedFrame: false, stateDirty: false };
@@ -31964,12 +32032,16 @@ export class SceneEngine {
         if (
           (eventKind === 'event_npc_talk' ||
             eventKind === 'event_enter_zone' ||
+            eventKind === 'event_exit_zone' ||
             eventKind === 'event_key_press') &&
           c.targetObjId
         ) {
           return ctx?.objId === c.targetObjId;
         }
-        if (eventKind === 'event_collect_item' && c.targetName?.trim()) {
+        if (
+          (eventKind === 'event_collect_item' || eventKind === 'event_quest_done') &&
+          c.targetName?.trim()
+        ) {
           const needle = c.targetName.trim().toLowerCase();
           const hay = `${ctx?.itemName || ''} ${ctx?.keyName || ''} ${ctx?.objName || ''}`.toLowerCase();
           return hay.includes(needle);
@@ -31981,6 +32053,29 @@ export class SceneEngine {
       for (const trigger of matchingTriggers) {
         fired = true;
         this.playLogicCooldowns.set(trigger.id, 0.25);
+        const res = this.runLogicFrom(g, trigger, ctx);
+        if (res.acted) acted = true;
+        if (res.stateDirty) stateDirty = true;
+        if (res.endedFrame) endedFrame = true;
+        if (endedFrame) break;
+      }
+      if (endedFrame) break;
+    }
+
+    return { fired, acted, endedFrame, stateDirty };
+  }
+
+  private runLogicFrom(
+    g: LogicGraphDef,
+    start: LogicNodeDef,
+    ctx?: LogicEventCtx,
+    resumed = false
+  ): { acted: boolean; endedFrame: boolean; stateDirty: boolean } {
+    let acted = false;
+    let endedFrame = false;
+    let stateDirty = false;
+    const runStamp = performance.now();
+    const nodesById = new Map(g.nodes.map((n) => [n.id, n]));
         const visited = new Set<string>();
         const walk = (node: LogicNodeDef, depth: number) => {
           if (depth > 36 || visited.has(node.id) || endedFrame) return;
@@ -31995,63 +32090,39 @@ export class SceneEngine {
             switch (node.kind) {
               case 'act_open_door':
               case 'act_close_door': {
-                const target = this.findDoorTargetForLogic(c.targetObjId);
-                if (target) {
-                  const lift = Math.max(0.5, Number(c.value ?? 2.6) || 2.6);
-                  const motion: ObjectMotionConfig = {
-                    mode: 'pingpong',
-                    startMode: 'trigger',
-                    loop: 'once',
-                    durationSec: 0.9,
-                    pauseSec: 0,
-                    delta: { x: 0, y: 0, z: lift },
-                  };
-                  this.playRuntimeMotions.set(target.id, motion);
-                  let st = this.playMotionStates.get(target.id);
-                  if (!st) {
-                    st = createInitialMotionRuntime(motion);
-                    this.playMotionStates.set(target.id, st);
-                  }
-                  if (node.kind === 'act_open_door') {
-                    st.active = true;
-                    st.direction = 1;
-                    st.done = false;
-                  } else {
-                    st.active = true;
-                    st.direction = -1;
-                    st.done = false;
-                  }
-                  playGameChime('door');
-                  this.callbacks.onToast(
-                    'success',
-                    node.kind === 'act_open_door'
-                      ? `🚪 Se abrió "${target.nombre}"`
-                      : `🚪 Se cerró "${target.nombre}"`
-                  );
+                const fallback = c.targetObjId ? null : this.findDoorTargetForLogic();
+                const key = c.targetObjId || fallback?.id || '';
+                const open = node.kind === 'act_open_door';
+                const lift = Math.max(0.5, Number(c.value ?? 2.5) || 2.5);
+                if (this.moveLogicTarget(key, { x: 0, y: 0, z: lift }, open ? 'activate' : 'reverse', true)) {
                   stateDirty = true;
                 } else {
-                  this.callbacks.onToast(
-                    'warning',
-                    'El bloque «Abrir puerta» no tiene objeto destino.'
-                  );
+                  this.callbacks.onToast('warning', 'El bloque de puerta no tiene objeto destino.');
+                }
+                break;
+              }
+              case 'act_move_obj': {
+                const offset = { x: Number(c.moveX) || 0, y: Number(c.moveY) || 0, z: Number(c.moveZ) || 0 };
+                const useOwn = !offset.x && !offset.y && !offset.z;
+                if (this.moveLogicTarget(c.targetObjId || '', offset, c.moveOp || 'toggle', useOwn)) {
+                  stateDirty = true;
+                } else {
+                  this.callbacks.onToast('warning', 'El bloque «Mover objeto» no tiene objeto destino.');
                 }
                 break;
               }
               case 'act_show_obj':
-              case 'act_hide_obj': {
-                const target = c.targetObjId
-                  ? this.objs.find((x) => x.id === c.targetObjId)
-                  : null;
-                if (target) {
-                  if (node.kind === 'act_show_obj') {
-                    this.playHiddenObjIds.delete(target.id);
-                    target.h.visible = true;
-                  } else {
-                    this.playHiddenObjIds.add(target.id);
-                    target.h.visible = false;
-                  }
-                  stateDirty = true;
-                }
+              case 'act_hide_obj':
+              case 'act_teleport':
+              case 'act_unlock':
+              case 'act_damage':
+              case 'act_heal':
+              case 'act_give_item':
+              case 'act_complete_quest':
+              case 'act_restart': {
+                const res = this.runLogicAsRule(node);
+                if (res.stateDirty) stateDirty = true;
+                if (res.endedFrame) endedFrame = true;
                 break;
               }
               case 'act_give_quest': {
@@ -32064,12 +32135,13 @@ export class SceneEngine {
                     id: makeLogicId('q'),
                     title,
                     goalKind: c.goalKind || 'keys',
-                    targetName: '',
+                    targetName: (c.goalTargetName || '').trim(),
                     targetValue: Math.max(1, Math.round(c.value ?? 1)),
                     rewardScore: 0,
                     rewardKeyName: '',
                     visible: true,
                   };
+                  this.playLogicQuestIds.add(newQuest.id);
                   this.playHud = {
                     ...this.playHud,
                     showQuests: true,
@@ -32098,10 +32170,16 @@ export class SceneEngine {
               }
               case 'act_show_message': {
                 const text = (c.text || node.label || 'Mensaje').trim();
+                const now = performance.now();
+                const joined =
+                  this.playLogicMessageAt === runStamp && this.playActiveMessage
+                    ? `${this.playActiveMessage.text} ${text}`
+                    : text;
+                this.playLogicMessageAt = runStamp;
                 this.playActiveMessage = {
-                  text,
+                  text: joined,
                   tone: c.tone || 'info',
-                  expiresAt: performance.now() + 4200,
+                  expiresAt: now + 4200,
                 };
                 playGameChime('message');
                 stateDirty = true;
@@ -32205,7 +32283,7 @@ export class SceneEngine {
                     npcName: npcObj.nombre,
                     role: '💡 Pista',
                     nodeId: npcObj.npc?.nodes[0]?.id || 'root',
-                    customText: hintText,
+                    customText: this.joinLogicDialogue(npcObj.id, hintText),
                   };
                   this.playModeState.activeDialogue = this.buildActiveDialogueView();
                   this.playLogicOpenedDialogue = true;
@@ -32356,7 +32434,7 @@ export class SceneEngine {
                     npcName: npcObj.nombre,
                     role: '❤️ Ayuda',
                     nodeId: npcObj.npc?.nodes[0]?.id || 'root',
-                    customText: helpText,
+                    customText: this.joinLogicDialogue(npcObj.id, helpText),
                   };
                   this.playModeState.activeDialogue = this.buildActiveDialogueView();
                   this.playLogicOpenedDialogue = true;
@@ -32389,21 +32467,116 @@ export class SceneEngine {
           const nextEdges = g.edges.filter(
             (e) => e.fromNodeId === node.id && e.fromPort === outPort
           );
+          if (node.kind === 'act_wait' && !(resumed && depth === 0)) {
+            const left = Math.max(0.1, Number(node.config.value) || 2);
+            if (!this.playLogicDelayed.some((d) => d.nodeId === node.id)) {
+              this.playLogicDelayed.push({ left, graphId: g.id, nodeId: node.id, ctx });
+            }
+            return;
+          }
           for (const edge of nextEdges) {
             const target = nodesById.get(edge.toNodeId);
             if (target) walk(target, depth + 1);
           }
         };
 
-        walk(trigger, 0);
-      }
-    }
+        walk(start, 0);
 
-    if (stateDirty) {
+    if (stateDirty && this.playModeState.active) {
       this.playModeState.quests = this.buildPlayQuestViews(true);
       this.emitPlayTelemetry(true, 0);
     }
-    return { fired, acted, endedFrame, stateDirty };
+    return { acted, endedFrame, stateDirty };
+  }
+
+  private joinLogicDialogue(npcObjId: string, text: string): string {
+    const prev = this.playActiveDialogue;
+    return this.playLogicOpenedDialogue && prev?.npcObjId === npcObjId && prev.customText
+      ? `${prev.customText} ${text}`
+      : text;
+  }
+
+  private moveLogicTarget(
+    key: string,
+    offset: Vec3,
+    op: TriggerTargetOp,
+    preferOwnMotion: boolean
+  ): boolean {
+    const grp = this.findGroupByKey(key);
+    const obj = grp ? null : this.objs.find((x) => x.id === key) ?? null;
+    const members = grp ? this.miembros(grp) : [];
+    const first = obj ?? members[0];
+    if (!first) return false;
+    const motion = grp ? grp.motion : obj!.motion;
+    const own = preferOwnMotion && !!motion && motion.mode !== 'none';
+    const base = grp
+      ? this.playGroupRestPoses.get(grp.id)?.center ?? this.summarizeObjectSet(members).center
+      : obj!.p;
+    this.executeTriggerRule(
+      { kind: 'obj', obj: first },
+      {
+        id: `logic_move_${key}`,
+        enabled: true,
+        event: 'interact',
+        action: 'move_toggle',
+        targetObjId: key,
+        targetOp: op,
+        moveMode: own ? undefined : 'to_pos',
+        movePos: { x: base.x + offset.x, y: base.y + offset.y, z: base.z + offset.z },
+      },
+      [],
+      collectPlaySurfaceZones(this.objs, this.playHiddenObjIds)
+    );
+    return true;
+  }
+
+  /** Reutiliza las acciones de las reglas de objetos para que se comporten igual. */
+  private runLogicAsRule(node: LogicNodeDef): { endedFrame: boolean; stateDirty: boolean } {
+    const c = node.config || {};
+    const actions = {
+      act_show_obj: 'show_hide',
+      act_hide_obj: 'show_hide',
+      act_teleport: 'teleport',
+      act_unlock: 'unlock_use',
+      act_damage: 'damage',
+      act_heal: 'heal',
+      act_give_item: 'give_item',
+      act_complete_quest: 'complete_quest',
+      act_restart: 'restart_level',
+    } as const;
+    const action = actions[node.kind as keyof typeof actions];
+    const needsTarget = ['show_hide', 'teleport', 'unlock_use'].includes(action);
+    const key = c.targetObjId || '';
+    if (needsTarget && !this.findGroupByKey(key) && !this.objs.some((x) => x.id === key)) {
+      this.callbacks.onToast('warning', `Falta elegir el objeto en «${node.label || getLogicNodeDef(node.kind).title}».`);
+      return { endedFrame: false, stateDirty: false };
+    }
+    const questName = (c.targetName || '').trim().toLowerCase();
+    const quest = questName
+      ? (this.playHud.quests || []).find((q) => q.title.trim().toLowerCase().includes(questName))
+      : undefined;
+    if (action === 'complete_quest' && questName && !quest) {
+      return { endedFrame: false, stateDirty: false };
+    }
+    const res = this.executeTriggerRule(
+      { kind: 'obj', obj: { id: `logic_${node.id}`, nombre: node.label || 'una trampa' } as SceneObject },
+      {
+        id: node.id,
+        enabled: true,
+        event: 'interact',
+        action,
+        targetObjId: key,
+        visibilityOp: node.kind === 'act_show_obj' ? 'show' : 'hide',
+        livesDelta: Math.max(1, Math.round(c.value ?? 1)),
+        rewardItemKind: c.itemKind || 'key',
+        rewardItemName: c.targetName,
+        rewardItemPoints: Math.round(c.value ?? 0),
+        questId: quest?.id,
+      },
+      collectPlayColliders(this.objs, this.playModeState.collideAllSolids, this.playHiddenObjIds),
+      collectPlaySurfaceZones(this.objs, this.playHiddenObjIds)
+    );
+    return { endedFrame: res.endedFrame, stateDirty: true };
   }
 
   private emitState(): void {

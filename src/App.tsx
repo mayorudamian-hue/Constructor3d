@@ -2317,6 +2317,7 @@ function ConstructorApp() {
           open={logicEditorOpen}
           graphs={snapshot.logicGraphs ?? []}
           objects={snapshot.objects}
+          groups={snapshot.groups}
           variables={snapshot.playHud.variables}
           keyframes={snapshot.keyframes}
           onSave={(graphs) => engineRef.current?.setLogicGraphs(graphs)}

@@ -31,6 +31,19 @@ import {
   Zap,
   ZoomIn,
   ZoomOut,
+  AlertTriangle,
+  CheckCircle2,
+  Gift,
+  HeartCrack,
+  Hourglass,
+  LogOut,
+  Move,
+  Navigation,
+  Redo2,
+  RefreshCw,
+  Timer,
+  Undo2,
+  Unlock,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
@@ -43,6 +56,7 @@ import type {
   LogicPortId,
   PlayQuestGoalKind,
   PlayVariableDef,
+  SceneGroupView,
   SceneObjectView,
 } from '../types/scene';
 import {
@@ -52,6 +66,7 @@ import {
   getLogicNodeDef,
   getLogicNodeSummary,
   getLogicPortAnchor,
+  getLogicWarnings,
   LOGIC_NODE_CATALOG,
   LOGIC_NODE_HEIGHT,
   LOGIC_NODE_WIDTH,
@@ -64,6 +79,7 @@ export interface LogicEditorModalProps {
   open: boolean;
   graphs: LogicGraphDef[];
   objects: SceneObjectView[];
+  groups?: SceneGroupView[];
   variables: PlayVariableDef[];
   keyframes?: CameraKeyframe[];
   onSave: (graphs: LogicGraphDef[]) => void;
@@ -101,6 +117,34 @@ function getCategoryStyles(cat: LogicNodeCategory) {
 function NodeIcon({ kind, className }: { kind: LogicNodeKind; className?: string }) {
   const cls = className || 'w-3.5 h-3.5 shrink-0';
   switch (kind) {
+    case 'event_exit_zone':
+      return <LogOut className={cls} />;
+    case 'event_timer':
+      return <Timer className={cls} />;
+    case 'event_quest_done':
+      return <CheckCircle2 className={cls} />;
+    case 'event_lose_life':
+      return <HeartCrack className={cls} />;
+    case 'cond_is_unlocked':
+      return <Unlock className={cls} />;
+    case 'act_teleport':
+      return <Navigation className={cls} />;
+    case 'act_move_obj':
+      return <Move className={cls} />;
+    case 'act_damage':
+      return <HeartCrack className={cls} />;
+    case 'act_heal':
+      return <Heart className={cls} />;
+    case 'act_give_item':
+      return <Gift className={cls} />;
+    case 'act_complete_quest':
+      return <CheckCircle2 className={cls} />;
+    case 'act_unlock':
+      return <Unlock className={cls} />;
+    case 'act_restart':
+      return <RefreshCw className={cls} />;
+    case 'act_wait':
+      return <Hourglass className={cls} />;
     case 'event_npc_talk':
       return <User className={cls} />;
     case 'event_enter_zone':
@@ -161,6 +205,7 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
   open,
   graphs,
   objects,
+  groups = [],
   variables,
   keyframes = [],
   onSave,
@@ -195,7 +240,14 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
     origY: number;
   } | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
-  const [previewHasKey, setPreviewHasKey] = useState(true);
+  const [simAnswers, setSimAnswers] = useState<Record<string, boolean>>({});
+  const [simStartId, setSimStartId] = useState<string | null>(null);
+  const [past, setPast] = useState<LogicGraphDef[][]>([]);
+  const [future, setFuture] = useState<LogicGraphDef[][]>([]);
+  const [savedJson, setSavedJson] = useState('[]');
+  const [confirmClose, setConfirmClose] = useState(false);
+  const [query, setQuery] = useState('');
+  const lastEdit = useRef({ tag: '', at: 0 });
   const [previewActive, setPreviewActive] = useState(false);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -211,16 +263,15 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
     if (!initializedRef.current) {
       initializedRef.current = true;
       const cloned = cloneLogicGraphs(graphs);
-      if (cloned.length === 0) {
-        const starter = LOGIC_TEMPLATES[0].build();
-        setDraft([starter]);
-        setActiveGraphId(starter.id);
-        setSelectedNodeId(starter.nodes[1]?.id ?? starter.nodes[0]?.id ?? null);
-      } else {
-        setDraft(cloned);
-        setActiveGraphId(cloned[0].id);
-        setSelectedNodeId(cloned[0].nodes[0]?.id ?? null);
-      }
+      setDraft(cloned);
+      setSavedJson(JSON.stringify(cloned));
+      setActiveGraphId(cloned[0]?.id ?? null);
+      setSelectedNodeId(cloned[0]?.nodes[0]?.id ?? null);
+      setPast([]);
+      setFuture([]);
+      setConfirmClose(false);
+      setSimAnswers({});
+      setSimStartId(null);
       setPan({ x: 80, y: 24 });
       setZoom(1);
     }
@@ -251,25 +302,72 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
     if (!previewActive || !activeGraph) {
       return { nodeIds: new Set<string>(), edgeIds: new Set<string>() };
     }
-    const res = traceLogicPreview(activeGraph, {
-      hasKey: previewHasKey,
-      hasItem: previewHasKey,
-      score: previewHasKey ? 50 : 0,
-      coins: previewHasKey ? 10 : 0,
-    });
+    const res = traceLogicPreview(activeGraph, simStartId, simAnswers);
     return {
       nodeIds: new Set(res.nodeIds),
       edgeIds: new Set(res.edgeIds),
     };
-  }, [previewActive, activeGraph, previewHasKey]);
+  }, [previewActive, activeGraph, simStartId, simAnswers]);
 
-  const commitDraft = (next: LogicGraphDef[]) => {
+  const dirty = JSON.stringify(draft) !== savedJson;
+  const warnings = useMemo(
+    () => (activeGraph ? getLogicWarnings(activeGraph, keyframes.length) : new Map<string, string>()),
+    [activeGraph, keyframes.length]
+  );
+  const targetOptions = useMemo(
+    () => [
+      ...objects.map((o) => ({ id: o.id, nombre: o.nombre })),
+      ...groups.map((g) => ({ id: `group:${g.id}`, nombre: `Grupo: ${g.nombre}` })),
+    ],
+    [objects, groups]
+  );
+
+  const remember = () => {
+    setPast((p) => [...p.slice(-59), draft]);
+    setFuture([]);
+  };
+
+  /** `tag` agrupa cambios seguidos del mismo campo en un solo paso de deshacer. */
+  const commitDraft = (next: LogicGraphDef[], tag = '') => {
+    const now = Date.now();
+    if (!tag || tag !== lastEdit.current.tag || now - lastEdit.current.at > 900) remember();
+    lastEdit.current = { tag, at: now };
     setDraft(next);
   };
 
-  const updateActiveGraph = (fn: (g: LogicGraphDef) => LogicGraphDef) => {
+  const undo = () => {
+    const prev = past[past.length - 1];
+    if (!prev) return;
+    setPast(past.slice(0, -1));
+    setFuture([draft, ...future]);
+    setDraft(prev);
+    lastEdit.current = { tag: '', at: 0 };
+  };
+
+  const redo = () => {
+    const next = future[0];
+    if (!next) return;
+    setFuture(future.slice(1));
+    setPast([...past, draft]);
+    setDraft(next);
+  };
+
+  const save = () => {
+    onSave(draft);
+    setSavedJson(JSON.stringify(draft));
+  };
+
+  const requestClose = () => {
+    if (dirty) setConfirmClose(true);
+    else onClose();
+  };
+
+  const updateActiveGraph = (fn: (g: LogicGraphDef) => LogicGraphDef, tag = '') => {
     if (!activeGraph) return;
-    commitDraft(draft.map((g) => (g.id === activeGraph.id ? fn(g) : g)));
+    commitDraft(
+      draft.map((g) => (g.id === activeGraph.id ? fn(g) : g)),
+      tag
+    );
   };
 
   const screenToWorld = (clientX: number, clientY: number) => {
@@ -288,18 +386,21 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
       if (draggingNode && activeGraph) {
         const dx = (e.clientX - draggingNode.startClientX) / zoom;
         const dy = (e.clientY - draggingNode.startClientY) / zoom;
-        updateActiveGraph((g) => ({
+        const x = Math.round((draggingNode.origX + dx) / 10) * 10;
+        const y = Math.round((draggingNode.origY + dy) / 10) * 10;
+        const current = activeGraph.nodes.find((n) => n.id === draggingNode.id);
+        if (current && (current.x !== x || current.y !== y)) updateActiveGraph((g) => ({
           ...g,
           nodes: g.nodes.map((n) =>
             n.id === draggingNode.id
               ? {
                   ...n,
-                  x: Math.round((draggingNode.origX + dx) / 10) * 10,
-                  y: Math.round((draggingNode.origY + dy) / 10) * 10,
+                  x,
+                  y,
                 }
               : n
           ),
-        }));
+        }), `drag-${draggingNode.id}-${draggingNode.startClientX}`);
       } else if (panning) {
         setPan({
           x: panning.origX + (e.clientX - panning.startClientX),
@@ -311,7 +412,12 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
       }
     };
 
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
+      if (connecting) {
+        const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-node]');
+        const targetId = el?.getAttribute('data-node');
+        if (targetId && targetId !== connecting.fromNodeId) handleConnectTo(targetId);
+      }
       setDraggingNode(null);
       setPanning(null);
     };
@@ -327,18 +433,66 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(el?.tagName);
+      const ctrl = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
       if (e.key === 'Escape') {
-        if (connecting) {
-          setConnecting(null);
-        } else {
-          onSave(draft);
-          onClose();
-        }
+        if (connecting) setConnecting(null);
+        else if (confirmClose) setConfirmClose(false);
+        else requestClose();
+      } else if (ctrl && k === 's') {
+        e.preventDefault();
+        save();
+      } else if (typing) {
+        return;
+      } else if (ctrl && k === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if (ctrl && (k === 'y' || k === 'z')) {
+        e.preventDefault();
+        redo();
+      } else if (ctrl && k === 'd' && selectedNode) {
+        e.preventDefault();
+        handleDuplicateNode(selectedNode);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedNode) {
+        e.preventDefault();
+        handleDeleteNode(selectedNode.id);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, connecting, draft, onSave, onClose]);
+  });
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!open || !el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const next = Math.min(1.5, Math.max(0.35, zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+      setPan({ x: mx - ((mx - pan.x) / zoom) * next, y: my - ((my - pan.y) / zoom) * next });
+      setZoom(next);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [open, zoom, pan]);
+
+  const fitView = () => {
+    const el = canvasRef.current;
+    if (!el || !activeGraph?.nodes.length) return;
+    const xs = activeGraph.nodes.map((n) => n.x);
+    const ys = activeGraph.nodes.map((n) => n.y);
+    const minX = Math.min(...xs);
+    const minY = Math.min(...ys);
+    const w = Math.max(...xs) - minX + LOGIC_NODE_WIDTH;
+    const h = Math.max(...ys) - minY + LOGIC_NODE_HEIGHT;
+    const z = Math.max(0.35, Math.min(1, (el.clientWidth - 80) / w, (el.clientHeight - 120) / h));
+    setZoom(z);
+    setPan({ x: (el.clientWidth - w * z) / 2 - minX * z, y: 60 - minY * z });
+  };
 
   if (!open) return null;
 
@@ -407,20 +561,7 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
         fromPort: connecting.fromPort,
         toNodeId: targetNodeId,
       };
-      updateActiveGraph((g) => ({
-        ...g,
-        // Keep one wire per output port so branching stays crisp and readable
-        edges: [
-          ...g.edges.filter(
-            (e) =>
-              !(
-                e.fromNodeId === connecting.fromNodeId &&
-                e.fromPort === connecting.fromPort
-              )
-          ),
-          nextEdge,
-        ],
-      }));
+      updateActiveGraph((g) => ({ ...g, edges: [...g.edges, nextEdge] }));
     }
     setConnecting(null);
     setMouseWorld(null);
@@ -468,22 +609,24 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
 
   const updateSelectedConfig = (patch: Partial<LogicNodeConfig>) => {
     if (!selectedNode) return;
-    updateActiveGraph((g) => ({
-      ...g,
-      nodes: g.nodes.map((n) =>
-        n.id === selectedNode.id ? { ...n, config: { ...n.config, ...patch } } : n
-      ),
-    }));
+    updateActiveGraph(
+      (g) => ({
+        ...g,
+        nodes: g.nodes.map((n) =>
+          n.id === selectedNode.id ? { ...n, config: { ...n.config, ...patch } } : n
+        ),
+      }),
+      `cfg-${selectedNode.id}-${Object.keys(patch).join()}`
+    );
   };
 
-  const handleSaveAndClose = () => {
-    onSave(draft);
-    onClose();
-  };
-
-  const eventItems = LOGIC_NODE_CATALOG.filter((c) => c.category === 'event');
-  const condItems = LOGIC_NODE_CATALOG.filter((c) => c.category === 'condition');
-  const actItems = LOGIC_NODE_CATALOG.filter((c) => c.category === 'action');
+  const matches = LOGIC_NODE_CATALOG.filter((c) =>
+    `${c.title} ${c.shortDesc}`.toLowerCase().includes(query.trim().toLowerCase())
+  );
+  const eventItems = matches.filter((c) => c.category === 'event');
+  const condItems = matches.filter((c) => c.category === 'condition');
+  const actItems = matches.filter((c) => c.category === 'action');
+  const startNodes = activeGraph?.nodes.filter((n) => n.kind.startsWith('event_')) ?? [];
 
   return (
     <div
@@ -524,41 +667,69 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
                 <span>{previewActive ? 'Simulando' : 'Probar flujo'}</span>
               </button>
               {previewActive && (
-                <button
-                  type="button"
-                  data-testid="logic-preview-branch"
-                  onClick={() => setPreviewHasKey((v) => !v)}
-                  className={`px-2 py-0.5 rounded text-[10.5px] font-semibold border transition-colors ${
-                    previewHasKey
-                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                      : 'border-rose-400/60 bg-rose-500/20 text-rose-200'
-                  }`}
-                  title="Cambiá el resultado simulado de las condiciones"
-                >
-                  {previewHasKey ? 'Condición: SÍ' : 'Condición: NO'}
-                </button>
+                <>
+                  <select
+                    data-testid="logic-preview-start"
+                    value={simStartId ?? startNodes[0]?.id ?? ''}
+                    onChange={(e) => setSimStartId(e.target.value)}
+                    className="bg-zinc-800 rounded text-[11px] text-zinc-100 px-1 py-0.5 max-w-44"
+                    aria-label="Evento que inicia la simulación"
+                  >
+                    {startNodes.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.label || getLogicNodeDef(n.kind).title}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-[10.5px] text-zinc-400 px-1">
+                    Tocá una condición para cambiar SÍ / NO
+                  </span>
+                </>
               )}
             </div>
 
+            <button type="button" data-testid="logic-undo-btn" onClick={undo} disabled={!past.length}
+              title="Deshacer (Ctrl+Z)" aria-label="Deshacer"
+              className="p-1.5 rounded-lg border border-white/15 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-35">
+              <Undo2 className="w-4 h-4" />
+            </button>
+            <button type="button" data-testid="logic-redo-btn" onClick={redo} disabled={!future.length}
+              title="Rehacer (Ctrl+Y)" aria-label="Rehacer"
+              className="p-1.5 rounded-lg border border-white/15 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-35">
+              <Redo2 className="w-4 h-4" />
+            </button>
             <button
               type="button"
               data-testid="logic-save-btn"
-              onClick={() => onSave(draft)}
+              onClick={save}
               className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-colors"
             >
-              Guardar
+              {dirty ? 'Guardar cambios' : 'Guardado'}
             </button>
             <button
               type="button"
               data-testid="logic-close-btn"
-              onClick={handleSaveAndClose}
+              onClick={requestClose}
               className="p-1.5 rounded-lg border border-white/15 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white"
-              title="Guardar y cerrar (Esc)"
+              title="Cerrar (Esc)"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </header>
+
+        {confirmClose && (
+          <div role="alertdialog" aria-label="Cambios sin guardar"
+            className="px-4 py-2 bg-amber-500/15 border-b border-amber-500/40 flex flex-wrap items-center gap-2 text-xs">
+            <span className="mr-auto">Hay cambios sin guardar.</span>
+            <button type="button" data-testid="logic-confirm-save" onClick={() => { save(); onClose(); }}
+              className="px-2.5 py-1 rounded-lg bg-sky-600 font-semibold">Guardar y cerrar</button>
+            <button type="button" data-testid="logic-confirm-discard" onClick={onClose}
+              className="px-2.5 py-1 rounded-lg border border-rose-400/50 text-rose-200">Descartar cambios</button>
+            <button type="button" onClick={() => setConfirmClose(false)}
+              className="px-2.5 py-1 rounded-lg border border-white/20">Seguir editando</button>
+          </div>
+        )}
 
         {/* Flow Tabs & Templates Bar */}
         <div className="px-4 py-1.5 border-b border-white/10 bg-[#121620] flex items-center gap-2 overflow-x-auto shrink-0">
@@ -596,6 +767,34 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
             <Plus className="w-3 h-3" />
             <span>Vacío</span>
           </button>
+          {activeGraph && (
+            <button
+              type="button"
+              data-testid="logic-duplicate-graph-btn"
+              onClick={() => {
+                const ids = new Map(activeGraph.nodes.map((n) => [n.id, makeLogicId('ln')]));
+                const copy: LogicGraphDef = {
+                  ...cloneLogicGraphs([activeGraph])[0],
+                  id: makeLogicId('lg'),
+                  name: `${activeGraph.name} (copia)`,
+                };
+                copy.nodes = copy.nodes.map((n) => ({ ...n, id: ids.get(n.id)! }));
+                copy.edges = copy.edges.map((e) => ({
+                  ...e,
+                  id: makeLogicId('le'),
+                  fromNodeId: ids.get(e.fromNodeId)!,
+                  toNodeId: ids.get(e.toNodeId)!,
+                }));
+                commitDraft([...draft, copy]);
+                setActiveGraphId(copy.id);
+                setSelectedNodeId(null);
+              }}
+              className="px-2 py-1 rounded-lg border border-white/15 text-[11px] text-zinc-300 flex items-center gap-1 shrink-0"
+            >
+              <Copy className="w-3 h-3" />
+              <span>Duplicar flujo</span>
+            </button>
+          )}
 
           <div className="h-4 w-px bg-white/10 mx-1 shrink-0" />
           <span className="text-[10.5px] text-zinc-500 shrink-0 whitespace-nowrap">
@@ -619,6 +818,14 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
         <div className="flex-1 flex min-h-0 overflow-hidden">
           {/* Left Palette */}
           <aside className="w-56 border-r border-white/10 bg-[#121620] p-2.5 overflow-y-auto shrink-0 space-y-3">
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Buscar bloque…"
+              aria-label="Buscar bloque"
+              className="w-full px-2 py-1.5 rounded-lg bg-zinc-900 border border-white/15 text-xs outline-none focus:border-sky-400"
+            />
             <div>
               <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-400 mb-1.5">
                 1 · Eventos (Inicio)
@@ -690,7 +897,7 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
           <div
             ref={canvasRef}
             data-testid="logic-canvas"
-            className="relative flex-1 overflow-hidden bg-[#0c1017] select-none cursor-grab active:cursor-grabbing"
+            className="relative flex-1 overflow-hidden touch-none bg-[#0c1017] select-none cursor-grab active:cursor-grabbing"
             style={{
               backgroundImage:
                 'radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px)',
@@ -698,7 +905,7 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
               backgroundPosition: `${pan.x}px ${pan.y}px`,
             }}
             onPointerDown={(e) => {
-              if (e.target === e.currentTarget) {
+              if (!(e.target as Element).closest('button,input,label,[data-node],[data-edge]')) {
                 setConnecting(null);
                 setSelectedNodeId(null);
                 setPanning({
@@ -712,7 +919,7 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
           >
             {connecting && (
               <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-sky-600/90 text-white text-[11px] font-semibold shadow-lg">
-                Tocá otro bloque para conectar · Esc cancela
+                Arrastrá o tocá otro bloque para conectar · Esc cancela
               </div>
             )}
 
@@ -723,7 +930,7 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
                   type="text"
                   value={activeGraph.name}
                   onChange={(e) =>
-                    updateActiveGraph((g) => ({ ...g, name: e.target.value }))
+                    updateActiveGraph((g) => ({ ...g, name: e.target.value }), `name-${activeGraph.id}`)
                   }
                   className="bg-transparent text-xs font-semibold text-white outline-none w-36"
                   aria-label="Nombre del flujo lógico"
@@ -754,7 +961,7 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
             <div className="absolute bottom-3 left-3 z-20 flex items-center gap-1 px-1.5 py-1 rounded-xl bg-[#141923]/92 border border-white/10 shadow-lg text-xs">
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(0.55, +(z - 0.1).toFixed(2)))}
+                onClick={() => setZoom((z) => Math.max(0.35, +(z - 0.1).toFixed(2)))}
                 className="p-1 rounded hover:bg-zinc-800 text-zinc-300"
                 title="Alejar"
               >
@@ -773,12 +980,9 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setPan({ x: 80, y: 24 });
-                  setZoom(1);
-                }}
+                onClick={fitView}
                 className="p-1 rounded hover:bg-zinc-800 text-zinc-300"
-                title="Centrar vista"
+                title="Ver todo el flujo"
               >
                 <Maximize2 className="w-3.5 h-3.5" />
               </button>
@@ -893,6 +1097,7 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
                           stroke="transparent"
                           strokeWidth={16}
                           className="pointer-events-auto cursor-pointer"
+                          data-edge={edge.id}
                           onMouseEnter={() => setHoveredEdgeId(edge.id)}
                           onMouseLeave={() => setHoveredEdgeId(null)}
                           onClick={(e) => {
@@ -957,6 +1162,8 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
                     <div
                       key={node.id}
                       data-testid={`logic-node-${node.id}`}
+                      data-node={def.hasInput ? node.id : undefined}
+                      title={warnings.get(node.id)}
                       style={{
                         left: node.x,
                         top: node.y,
@@ -972,6 +1179,11 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
                       } ${dimmed ? 'opacity-35' : 'opacity-100'}`}
                       onPointerDown={(e) => {
                         e.stopPropagation();
+                        // En pantallas táctiles, soltar fuera del bloque de origen conecta
+                        (e.target as Element).releasePointerCapture?.(e.pointerId);
+                        if (previewActive && node.kind.startsWith('cond_')) {
+                          setSimAnswers((a) => ({ ...a, [node.id]: a[node.id] === false }));
+                        }
                         if (connecting && connecting.fromNodeId !== node.id && def.hasInput) {
                           handleConnectTo(node.id);
                           return;
@@ -1009,6 +1221,12 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
                       >
                         <NodeIcon kind={node.kind} />
                         <span className="truncate">{node.label || def.title}</span>
+                        {warnings.has(node.id) && (
+                          <AlertTriangle className="w-3.5 h-3.5 ml-auto shrink-0 text-amber-300" aria-label="Revisar bloque" />
+                        )}
+                        {previewActive && node.kind.startsWith('cond_') && (
+                          <span className="ml-auto text-[10px]">{simAnswers[node.id] === false ? 'NO' : 'SÍ'}</span>
+                        )}
                       </div>
 
                       {/* Body summary */}
@@ -1045,6 +1263,7 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
                                 style={{ left: leftPct }}
                                 onPointerDown={(e) => {
                                   e.stopPropagation();
+                                  (e.target as Element).releasePointerCapture?.(e.pointerId);
                                   setConnecting({ fromNodeId: node.id, fromPort: port.id });
                                   setMouseWorld(screenToWorld(e.clientX, e.clientY));
                                 }}
@@ -1124,6 +1343,13 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
                     </div>
                   </div>
 
+                  {warnings.has(selectedNode.id) && (
+                    <p className="flex gap-1.5 text-[11px] text-amber-200 bg-amber-500/10 rounded-lg p-2">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      {warnings.get(selectedNode.id)}
+                    </p>
+                  )}
+
                   <div>
                     <label className="block text-[10.5px] text-zinc-400 mb-1">
                       Etiqueta visible
@@ -1140,7 +1366,7 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
                               ? { ...n, label: e.target.value }
                               : n
                           ),
-                        }))
+                        }), `label-${selectedNode.id}`)
                       }
                       className="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-white/15 text-xs text-white outline-none focus:border-sky-400"
                     />
@@ -1153,7 +1379,10 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
                     selectedNode.kind === 'act_open_door' ||
                     selectedNode.kind === 'act_close_door' ||
                     selectedNode.kind === 'act_show_obj' ||
-                    selectedNode.kind === 'act_hide_obj') && (
+                    selectedNode.kind === 'act_hide_obj' ||
+                    ['event_exit_zone', 'cond_is_unlocked', 'act_teleport', 'act_move_obj', 'act_unlock'].includes(
+                      selectedNode.kind
+                    )) && (
                     <div>
                       <label className="block text-[10.5px] text-zinc-400 mb-1">
                         {selectedNode.kind === 'event_npc_talk'
@@ -1177,7 +1406,7 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
                         </option>
                         {(selectedNode.kind === 'event_npc_talk'
                           ? npcObjects
-                          : objects
+                          : targetOptions
                         ).map((obj) => (
                           <option key={obj.id} value={obj.id}>
                             {obj.nombre}
@@ -1786,6 +2015,85 @@ export const LogicEditorModal: React.FC<LogicEditorModalProps> = ({
                       </div>
                     </>
                   )}
+
+                  {(() => {
+                    const field = 'w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-white/15 text-xs text-white outline-none focus:border-sky-400';
+                    const lbl = 'block text-[10.5px] text-zinc-400 mb-1';
+                    const kind = selectedNode.kind;
+                    const num = (label: string, key: 'value' | 'moveX' | 'moveY' | 'moveZ', def: number, min?: number) => (
+                      <label key={key} className="block">
+                        <span className={lbl}>{label}</span>
+                        <input type="number" step={0.5} min={min} className={field} value={c[key] ?? def}
+                          onChange={(e) => updateSelectedConfig({ [key]: Number(e.target.value) || 0 })} />
+                      </label>
+                    );
+                    const text = (label: string, key: 'targetName' | 'goalTargetName', ph: string) => (
+                      <label className="block">
+                        <span className={lbl}>{label}</span>
+                        <input type="text" className={field} value={c[key] || ''} placeholder={ph}
+                          onChange={(e) => updateSelectedConfig({ [key]: e.target.value })} />
+                      </label>
+                    );
+                    if (kind === 'event_timer')
+                      return (
+                        <>
+                          {num('Segundos', 'value', 10, 0.5)}
+                          <label className="flex items-center gap-2">
+                            <input type="checkbox" checked={!!c.repeat}
+                              onChange={(e) => updateSelectedConfig({ repeat: e.target.checked })} />
+                            <span>Repetir cada vez que pasa ese tiempo</span>
+                          </label>
+                        </>
+                      );
+                    if (kind === 'act_wait') return num('Segundos de espera', 'value', 2, 0.1);
+                    if (kind === 'act_damage' || kind === 'act_heal') return num('Cantidad de vidas', 'value', 1, 1);
+                    if (kind === 'event_quest_done' || kind === 'act_complete_quest')
+                      return text('Nombre de la misión', 'targetName',
+                        kind === 'event_quest_done' ? 'Vacío = cualquiera' : 'Vacío = la próxima pendiente');
+                    if (kind === 'act_give_quest')
+                      return text('Ítem o variable a conseguir (si corresponde)', 'goalTargetName', 'Ej: Gema');
+                    if (kind === 'act_give_item')
+                      return (
+                        <>
+                          {text('Nombre del objeto', 'targetName', 'Ej: Llave dorada')}
+                          <label className="block">
+                            <span className={lbl}>Tipo</span>
+                            <select className={field} value={c.itemKind || 'key'}
+                              onChange={(e) => updateSelectedConfig({ itemKind: e.target.value as LogicNodeConfig['itemKind'] })}>
+                              <option value="key">Llave</option>
+                              <option value="coin">Moneda</option>
+                              <option value="gem">Gema</option>
+                              <option value="custom">Objeto</option>
+                            </select>
+                          </label>
+                          {num('Puntos que suma', 'value', 0)}
+                        </>
+                      );
+                    if (kind === 'act_move_obj')
+                      return (
+                        <>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {num('X (m)', 'moveX', 0)}
+                            {num('Y (m)', 'moveY', 0)}
+                            {num('Altura (m)', 'moveZ', 2)}
+                          </div>
+                          <p className="text-[10.5px] text-zinc-400">
+                            Con los tres en 0 usa la animación propia del objeto.
+                          </p>
+                          <label className="block">
+                            <span className={lbl}>Al activarse</span>
+                            <select className={field} value={c.moveOp || 'toggle'}
+                              onChange={(e) => updateSelectedConfig({ moveOp: e.target.value as LogicNodeConfig['moveOp'] })}>
+                              <option value="toggle">Ir y volver (alternar)</option>
+                              <option value="activate">Ir al destino</option>
+                              <option value="reverse">Volver al origen</option>
+                              <option value="reset">Reiniciar posición</option>
+                            </select>
+                          </label>
+                        </>
+                      );
+                    return null;
+                  })()}
 
                   {/* Quick reset helper */}
                   <div className="pt-2 border-t border-white/10">

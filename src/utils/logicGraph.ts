@@ -72,6 +72,7 @@ export const LOGIC_NODE_CATALOG: readonly LogicNodeCatalogItem[] = [
     defaultConfig: {},
   },
 
+
   // Condiciones (SÍ / NO)
   {
     kind: 'cond_has_key',
@@ -336,6 +337,134 @@ export const LOGIC_NODE_CATALOG: readonly LogicNodeCatalogItem[] = [
     outputs: [],
     defaultConfig: { text: '¡Nivel completado!' },
   },
+
+  // Bloques agregados
+  {
+    kind: 'event_exit_zone',
+    category: 'event',
+    title: 'Sale de zona',
+    shortDesc: 'Al salir de una zona u objeto',
+    hasInput: false,
+    outputs: [{ id: 'out', label: 'Luego' }],
+    defaultConfig: { targetObjId: '' },
+  },
+  {
+    kind: 'event_timer',
+    category: 'event',
+    title: 'Temporizador',
+    shortDesc: 'Pasados X segundos de juego',
+    hasInput: false,
+    outputs: [{ id: 'out', label: 'Luego' }],
+    defaultConfig: { value: 10, repeat: false },
+  },
+  {
+    kind: 'event_quest_done',
+    category: 'event',
+    title: 'Misión completada',
+    shortDesc: 'Al cumplir una misión',
+    hasInput: false,
+    outputs: [{ id: 'out', label: 'Luego' }],
+    defaultConfig: { targetName: '' },
+  },
+  {
+    kind: 'event_lose_life',
+    category: 'event',
+    title: 'Pierde una vida',
+    shortDesc: 'Cuando el jugador recibe daño',
+    hasInput: false,
+    outputs: [{ id: 'out', label: 'Luego' }],
+    defaultConfig: {},
+  },
+  {
+    kind: 'cond_is_unlocked',
+    category: 'condition',
+    title: '¿Está habilitado?',
+    shortDesc: 'Objeto o vehículo desbloqueado',
+    hasInput: true,
+    outputs: [{ id: 'yes', label: 'SÍ' }, { id: 'no', label: 'NO' }],
+    defaultConfig: { targetObjId: '' },
+  },
+  {
+    kind: 'act_teleport',
+    category: 'action',
+    title: 'Teletransportar',
+    shortDesc: 'Lleva al jugador a un objeto o zona',
+    hasInput: true,
+    outputs: [{ id: 'out', label: 'Luego' }],
+    defaultConfig: { targetObjId: '' },
+  },
+  {
+    kind: 'act_move_obj',
+    category: 'action',
+    title: 'Mover objeto',
+    shortDesc: 'Desplaza o activa su animación',
+    hasInput: true,
+    outputs: [{ id: 'out', label: 'Luego' }],
+    defaultConfig: { targetObjId: '', moveX: 0, moveY: 0, moveZ: 2, moveOp: 'toggle' },
+  },
+  {
+    kind: 'act_damage',
+    category: 'action',
+    title: 'Quitar vida',
+    shortDesc: 'Resta corazones al jugador',
+    hasInput: true,
+    outputs: [{ id: 'out', label: 'Luego' }],
+    defaultConfig: { value: 1 },
+  },
+  {
+    kind: 'act_heal',
+    category: 'action',
+    title: 'Dar vida',
+    shortDesc: 'Suma corazones al jugador',
+    hasInput: true,
+    outputs: [{ id: 'out', label: 'Luego' }],
+    defaultConfig: { value: 1 },
+  },
+  {
+    kind: 'act_give_item',
+    category: 'action',
+    title: 'Entregar objeto',
+    shortDesc: 'Agrega un ítem a la mochila',
+    hasInput: true,
+    outputs: [{ id: 'out', label: 'Luego' }],
+    defaultConfig: { targetName: 'Llave premio', itemKind: 'key', value: 0 },
+  },
+  {
+    kind: 'act_complete_quest',
+    category: 'action',
+    title: 'Completar misión',
+    shortDesc: 'Marca una misión como cumplida',
+    hasInput: true,
+    outputs: [{ id: 'out', label: 'Luego' }],
+    defaultConfig: { targetName: '' },
+  },
+  {
+    kind: 'act_unlock',
+    category: 'action',
+    title: 'Habilitar uso',
+    shortDesc: 'Desbloquea un objeto o vehículo',
+    hasInput: true,
+    outputs: [{ id: 'out', label: 'Luego' }],
+    defaultConfig: { targetObjId: '' },
+  },
+  {
+    kind: 'act_restart',
+    category: 'action',
+    title: 'Reiniciar nivel',
+    shortDesc: 'Vuelve a empezar el nivel',
+    hasInput: true,
+    outputs: [],
+    defaultConfig: {},
+  },
+  {
+    kind: 'act_wait',
+    category: 'action',
+    title: 'Esperar',
+    shortDesc: 'Pausa X segundos y sigue',
+    hasInput: true,
+    outputs: [{ id: 'out', label: 'Luego' }],
+    defaultConfig: { value: 2 },
+  },
 ];
 
 export const LOGIC_NODE_WIDTH = 212;
@@ -578,6 +707,33 @@ export const LOGIC_TEMPLATES: readonly LogicTemplateDef[] = [
     },
   },
   {
+    id: 'delayed_portal',
+    name: 'Portal con espera',
+    description: 'Entrar en zona → Aviso → Esperar 3 s → Teletransportar.',
+    build: () => {
+      const ids = [makeLogicId('ln'), makeLogicId('ln'), makeLogicId('ln'), makeLogicId('ln')];
+      const kinds: LogicNodeKind[] = ['event_enter_zone', 'act_show_message', 'act_wait', 'act_teleport'];
+      const nodes = kinds.map((kind, i) => ({
+        ...createDefaultLogicNode(kind, 280, 40 + i * 150),
+        id: ids[i],
+      }));
+      nodes[1].config.text = 'El portal se activa en 3 segundos…';
+      nodes[2].config.value = 3;
+      return {
+        id: makeLogicId('lg'),
+        name: 'Portal con espera',
+        enabled: true,
+        nodes,
+        edges: ids.slice(1).map((to, i) => ({
+          id: makeLogicId('le'),
+          fromNodeId: ids[i],
+          fromPort: 'out' as const,
+          toNodeId: to,
+        })),
+      };
+    },
+  },
+  {
     id: 'npc_roles',
     name: 'Roles de NPC',
     description:
@@ -790,6 +946,34 @@ export function getLogicNodeSummary(
       return objName ? `Objeto: ${objName}` : 'Objeto interactuable';
     case 'event_play_start':
       return 'Al empezar Jugar';
+    case 'event_exit_zone':
+      return objName ? `Sale de: ${objName}` : 'Cualquier zona';
+    case 'event_timer':
+      return c.repeat ? `Cada ${c.value ?? 10} s` : `A los ${c.value ?? 10} s`;
+    case 'event_quest_done':
+      return c.targetName?.trim() ? `«${c.targetName.trim()}»` : 'Cualquier misión';
+    case 'event_lose_life':
+      return 'Al recibir daño';
+    case 'cond_is_unlocked':
+      return objName ? `Habilitado: ${objName}` : 'Elegir objeto';
+    case 'act_teleport':
+      return objName ? `Ir a: ${objName}` : 'Elegir destino';
+    case 'act_move_obj':
+      return objName ? `Mover: ${objName}` : 'Elegir objeto';
+    case 'act_damage':
+      return `−${c.value ?? 1} vida(s)`;
+    case 'act_heal':
+      return `+${c.value ?? 1} vida(s)`;
+    case 'act_give_item':
+      return `Entrega: ${c.targetName?.trim() || 'Ítem'}`;
+    case 'act_complete_quest':
+      return c.targetName?.trim() ? `«${c.targetName.trim()}»` : 'Próxima misión pendiente';
+    case 'act_unlock':
+      return objName ? `Habilitar: ${objName}` : 'Elegir objeto';
+    case 'act_restart':
+      return 'Empieza de nuevo';
+    case 'act_wait':
+      return `${c.value ?? 2} segundos`;
     case 'cond_has_key':
       return c.targetName?.trim() ? `Llave: «${c.targetName.trim()}»` : 'Cualquier llave';
     case 'cond_has_item':
@@ -893,47 +1077,65 @@ export function getLogicNodeSummary(
   }
 }
 
+/** Recorre el flujo desde un evento. `answers` guarda la respuesta simulada de cada condición (SÍ por defecto). */
 export function traceLogicPreview(
   graph: LogicGraphDef,
-  simState: { hasKey: boolean; hasItem: boolean; score: number; coins: number }
+  startId: string | null,
+  answers: Record<string, boolean>
 ): { nodeIds: string[]; edgeIds: string[] } {
   const nodeIds: string[] = [];
   const edgeIds: string[] = [];
   const nodesById = new Map(graph.nodes.map((n) => [n.id, n]));
-  const starts = graph.nodes.filter((n) => n.kind.startsWith('event_'));
-  if (!starts.length) return { nodeIds, edgeIds };
+  const start =
+    (startId ? nodesById.get(startId) : undefined) ??
+    graph.nodes.find((n) => n.kind.startsWith('event_'));
+  if (!start) return { nodeIds, edgeIds };
 
   const visited = new Set<string>();
-  const walk = (node: LogicNodeDef, depth: number) => {
-    if (depth > 32 || visited.has(node.id)) return;
+  const walk = (node: LogicNodeDef) => {
+    if (visited.has(node.id)) return;
     visited.add(node.id);
     nodeIds.push(node.id);
-
-    let activePort: LogicPortId = 'out';
-    if (node.kind === 'cond_has_key') {
-      activePort = simState.hasKey ? 'yes' : 'no';
-    } else if (node.kind === 'cond_has_item') {
-      activePort = simState.hasItem ? 'yes' : 'no';
-    } else if (node.kind === 'cond_score_gte') {
-      activePort = simState.score >= (node.config.value ?? 20) ? 'yes' : 'no';
-    } else if (node.kind === 'cond_coins_gte') {
-      activePort = simState.coins >= (node.config.value ?? 3) ? 'yes' : 'no';
-    } else if (node.kind.startsWith('cond_')) {
-      activePort = simState.hasKey ? 'yes' : 'no';
-    }
-
-    const outgoing = graph.edges.filter(
-      (e) => e.fromNodeId === node.id && e.fromPort === activePort
-    );
-    for (const edge of outgoing) {
+    const port: LogicPortId = node.kind.startsWith('cond_')
+      ? answers[node.id] === false
+        ? 'no'
+        : 'yes'
+      : 'out';
+    for (const edge of graph.edges) {
+      if (edge.fromNodeId !== node.id || edge.fromPort !== port) continue;
       const target = nodesById.get(edge.toNodeId);
       if (target) {
         edgeIds.push(edge.id);
-        walk(target, depth + 1);
+        walk(target);
       }
     }
   };
-
-  walk(starts[0], 0);
+  walk(start);
   return { nodeIds, edgeIds };
+}
+
+/** Problemas que harían que un bloque no funcione al jugar. */
+export function getLogicWarnings(graph: LogicGraphDef, keyframeCount: number): Map<string, string> {
+  const warnings = new Map<string, string>();
+  const reached = new Set<string>();
+  const stack = graph.nodes.filter((n) => n.kind.startsWith('event_')).map((n) => n.id);
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (reached.has(id)) continue;
+    reached.add(id);
+    graph.edges.filter((e) => e.fromNodeId === id).forEach((e) => stack.push(e.toNodeId));
+  }
+  const needsTarget: LogicNodeKind[] = [
+    'act_show_obj', 'act_hide_obj', 'act_teleport', 'act_move_obj', 'act_unlock', 'cond_is_unlocked',
+  ];
+  for (const n of graph.nodes) {
+    if (!reached.has(n.id)) warnings.set(n.id, 'No está conectado a ningún evento: nunca se ejecuta.');
+    else if (needsTarget.includes(n.kind) && !n.config.targetObjId)
+      warnings.set(n.id, 'Falta elegir el objeto.');
+    else if (n.kind === 'act_view_keyframe' && keyframeCount === 0)
+      warnings.set(n.id, 'No hay keyframes de cámara guardados.');
+    else if (n.kind.startsWith('event_') && !graph.edges.some((e) => e.fromNodeId === n.id))
+      warnings.set(n.id, 'El evento no tiene nada conectado.');
+  }
+  return warnings;
 }
