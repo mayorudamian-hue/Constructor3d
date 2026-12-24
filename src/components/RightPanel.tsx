@@ -51,7 +51,7 @@ import {
   Waves,
   X,
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CollectibleBehaviorPanel,
   MotionBehaviorPanel,
@@ -661,6 +661,17 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
   const [keyframesOpen, setKeyframesOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<'forma' | 'aspecto' | 'juego' | 'notas'>('forma');
   const [groupTab, setGroupTab] = useState<'forma' | 'aspecto' | 'juego'>('forma');
+
+  // Saltos desde el buscador de herramientas
+  useEffect(() => {
+    const onJump = (e: Event) => {
+      const next = (e as CustomEvent<'forma' | 'aspecto' | 'juego' | 'notas'>).detail;
+      setInspectorTab(next);
+      if (next !== 'notas') setGroupTab(next);
+    };
+    window.addEventListener('c3d:inspector-tab', onJump);
+    return () => window.removeEventListener('c3d:inspector-tab', onJump);
+  }, []);
   const lastObjTabUidRef = React.useRef<number | null>(null);
   const lastGrpTabIdRef = React.useRef<number | null>(null);
   const imgFileRef = React.useRef<HTMLInputElement>(null);

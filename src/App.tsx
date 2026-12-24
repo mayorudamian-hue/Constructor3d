@@ -7,6 +7,8 @@ import { GlobalRulesModal } from './components/GlobalRulesModal';
 import { LeftPanel } from './components/LeftPanel';
 import { LevelBar } from './components/LevelBar';
 import { LogicEditorModal } from './components/LogicEditorModal';
+import { ToolSearch } from './components/ToolSearch';
+import type { ToolEntry } from './constants/toolIndex';
 import { MenuBar } from './components/MenuBar';
 import { MeasureOverlay } from './components/MeasureOverlay';
 import { MeshEditOverlay } from './components/MeshEditOverlay';
@@ -300,6 +302,8 @@ function ConstructorApp() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [globalRulesOpen, setGlobalRulesOpen] = useState(false);
   const [logicEditorOpen, setLogicEditorOpen] = useState(false);
+  const [toolSearchOpen, setToolSearchOpen] = useState(false);
+  const [toolJump, setToolJump] = useState<ToolEntry | null>(null);
   const [cloudOpen, setCloudOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [playInventoryOpen, setPlayInventoryOpen] = useState(false);
@@ -653,6 +657,7 @@ function ConstructorApp() {
     textEditorUid !== null ||
     shortcutsOpen ||
     logicEditorOpen ||
+    toolSearchOpen ||
     cloudOpen ||
     saveOpen ||
     recoveryRecord !== null ||
@@ -664,6 +669,17 @@ function ConstructorApp() {
   shortcutsRef.current = shortcuts;
   const anyModalOpenRef = useRef(anyModalOpen);
   anyModalOpenRef.current = anyModalOpen;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return;
+      e.preventDefault();
+      if (engineRef.current?.isPlayModeActive() || anyModalOpenRef.current) return;
+      setToolSearchOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const editingNoteIdRef = useRef(editingNoteId);
   editingNoteIdRef.current = editingNoteId;
   const rightNotesOpenRef = useRef(rightNotesOpen);
@@ -1376,6 +1392,11 @@ function ConstructorApp() {
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
         {panelsOpen && !snapshot.playMode.active && (
           <LeftPanel
+            jumpTo={toolJump}
+            jumpDone={() => setToolJump(null)}
+            onOpenSearch={() => setToolSearchOpen(true)}
+            onOpenLogic={() => setLogicEditorOpen(true)}
+            onOpenRules={() => setGlobalRulesOpen(true)}
             snapshot={snapshot}
             onChangeDim={(ax, v) => engineRef.current?.setDimension(ax, v)}
             onChangeSheetOrientation={(ori) =>
@@ -2309,6 +2330,25 @@ function ConstructorApp() {
             engineRef.current?.updatePlayQuest(id, patch)
           }
           onRemovePlayQuest={(id) => engineRef.current?.removePlayQuest(id)}
+        />
+      )}
+
+      {toolSearchOpen && (
+        <ToolSearch
+          is2D={snapshot.workspaceMode === '2d'}
+          hasSelection={snapshot.selectedUid != null}
+          onClose={() => setToolSearchOpen(false)}
+          onPick={(entry) => {
+            setPanelsOpen(true);
+            if (entry.action === 'logic') setLogicEditorOpen(true);
+            else if (entry.action === 'rules') setGlobalRulesOpen(true);
+            else if (entry.inspector) {
+              window.setTimeout(
+                () => window.dispatchEvent(new CustomEvent('c3d:inspector-tab', { detail: entry.inspector })),
+                60
+              );
+            } else setToolJump(entry);
+          }}
         />
       )}
 

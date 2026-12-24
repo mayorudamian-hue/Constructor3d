@@ -1,3 +1,4 @@
+import { normalizeText, SECTION_TAB, TAB_LABEL, type LeftTab, type ToolEntry } from '../constants/toolIndex';
 import {
   ArrowLeftRight,
   BoxSelect,
@@ -58,7 +59,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { IndeterminateCheckbox } from './IndeterminateCheckbox';
 import {
   CAMERA_HELP,
@@ -231,6 +232,11 @@ interface LeftPanelProps {
   onRemoveFloorGuideZone: (id: string) => void;
   onClearFloorGuideZones: () => void;
   onCenterSelectedInFloorGuide: (id: string) => void;
+  jumpTo?: ToolEntry | null;
+  jumpDone?: () => void;
+  onOpenSearch: () => void;
+  onOpenLogic: () => void;
+  onOpenRules: () => void;
 }
 
 const SectionHeader: React.FC<{
@@ -357,6 +363,11 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
   onRemoveFloorGuideZone,
   onClearFloorGuideZones,
   onCenterSelectedInFloorGuide,
+  jumpTo,
+  jumpDone,
+  onOpenSearch,
+  onOpenLogic,
+  onOpenRules,
 }) => {
   const is2D = snapshot.workspaceMode === '2d';
   const unitMul = is2D ? 100 : 1;
@@ -373,7 +384,55 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
     cam: true,
     light: true,
     view: true,
+    player: true,
+    hud: true,
+    sound: true,
+    logic: true,
   });
+
+  const [savedTab, setSavedTab] = useState<LeftTab>(() => {
+    try {
+      const v = localStorage.getItem('c3d-left-tab');
+      return v === 'escenario' || v === 'juego' ? v : 'construir';
+    } catch {
+      return 'construir';
+    }
+  });
+  const tab: LeftTab = is2D && savedTab === 'juego' ? 'construir' : savedTab;
+  const setTab = (next: LeftTab) => {
+    setSavedTab(next);
+    try {
+      localStorage.setItem('c3d-left-tab', next);
+    } catch {
+      // sin almacenamiento disponible
+    }
+  };
+  const asideRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const key = jumpTo?.section;
+    if (!key) return;
+    setTab(SECTION_TAB[key]);
+    setSec((prev) => ({ ...prev, [key]: true }));
+    window.setTimeout(() => {
+      const root = asideRef.current?.querySelector<HTMLElement>(`[data-section="${key}"]`);
+      if (!root) return;
+      let target: HTMLElement = root.querySelector('button') ?? root;
+      if (jumpTo.find) {
+        const needle = normalizeText(jumpTo.find);
+        const match = Array.from(root.querySelectorAll<HTMLElement>('button,label,span,p')).find((el) =>
+          normalizeText(`${el.textContent} ${el.title}`).includes(needle)
+        );
+        if (match) target = match.closest<HTMLElement>('button,label') ?? match;
+      }
+      target.scrollIntoView({ block: 'center' });
+      target.style.outline = '3px solid #f59e0b';
+      window.setTimeout(() => {
+        target.style.outline = '';
+      }, 2200);
+    }, 60);
+    jumpDone?.();
+  }, [jumpTo]);
 
   const [ptCoordsState, setPtCoordsState] = useState<{
     is2D: boolean;
@@ -541,10 +600,34 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
   };
 
   return (
-    <aside className="w-[276px] shrink-0 h-full border-r border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 text-zinc-800 dark:text-zinc-100 overflow-y-auto cad-scroll px-3 pb-6 pt-1 text-[12.5px] z-10">
+    <aside className="w-[276px] shrink-0 h-full border-r border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 text-zinc-800 dark:text-zinc-100 overflow-y-auto cad-scroll px-3 pb-6 pt-1 text-[12.5px] z-10" ref={asideRef}>
+      <div className="sticky -top-1 z-20 -mx-3 px-3 pt-2 pb-1.5 bg-white dark:bg-zinc-900 space-y-1.5">
+        <button type="button" data-testid="open-tool-search" onClick={onOpenSearch}
+          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs text-zinc-500 hover:border-sky-400">
+          <Search className="w-3.5 h-3.5" />
+          <span className="mr-auto">Buscar herramienta</span>
+          <kbd className="text-[10px]">Ctrl+K</kbd>
+        </button>
+        <div role="tablist" className="flex gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-zinc-950">
+          {(['construir', 'escenario', 'juego'] as const)
+            .filter((id) => !(is2D && id === 'juego'))
+            .map((id) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id}
+                data-testid={`left-tab-${id}`} onClick={() => setTab(id)}
+                className={`flex-1 py-1 rounded-md text-[11.5px] font-medium ${
+                  tab === id
+                    ? 'bg-white dark:bg-zinc-800 text-sky-700 dark:text-sky-300 shadow-xs'
+                    : 'text-zinc-600 dark:text-zinc-400'
+                }`}>
+                {TAB_LABEL[id]}
+              </button>
+            ))}
+        </div>
+      </div>
+      <div data-section="dim" hidden={tab !== 'escenario'}>
       {/* 1. Workspace Dimensions */}
       <SectionHeader
-        title={is2D ? '1. Hoja A4 (cm)' : '1. Espacio de trabajo (metros)'}
+        title={is2D ? 'Hoja A4 (cm)' : 'Espacio de trabajo (metros)'}
         open={sec.dim}
         onToggle={() => toggle('dim')}
       />
@@ -673,9 +756,11 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
         </div>
       )}
 
+      </div>
+      <div data-section="add" hidden={tab !== 'construir'}>
       {/* 2. Add Objects */}
       <SectionHeader
-        title={is2D ? '2. Agregar a la hoja' : '2. Agregar objeto'}
+        title={is2D ? 'Agregar a la hoja' : 'Agregar objeto'}
         open={sec.add}
         onToggle={() => toggle('add')}
       />
@@ -1179,9 +1264,11 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
         </div>
       )}
 
+      </div>
+      <div data-section="objs" hidden={tab !== 'construir'}>
       {/* 3. Scene Objects & Grouping */}
       <SectionHeader
-        title={`3. Objetos en la escena (${snapshot.totalObjects})`}
+        title={`Objetos en la escena (${snapshot.totalObjects})`}
         open={sec.objs}
         onToggle={() => toggle('objs')}
       />
@@ -1429,6 +1516,8 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
         </div>
       )}
 
+      </div>
+      <div data-section="layers" hidden={tab !== 'construir'}>
       {/* Capas, interiores y rendimiento (3D) */}
       {!is2D && (
         <>
@@ -1589,6 +1678,8 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
         </>
       )}
 
+      </div>
+      <div data-section="terrain" hidden={tab !== 'escenario'}>
       {/* Terreno y relieve (3D) */}
       {!is2D && (
         <>
@@ -1999,6 +2090,8 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
         </>
       )}
 
+      </div>
+      <div data-section="floorGuides" hidden={tab !== 'escenario'}>
       {/* Guías visuales en el piso (zonas) */}
       <SectionHeader
         title={`Guías de zonas en el piso${
@@ -2473,11 +2566,13 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
         );
       })()}
 
+      </div>
       {/* 4. Camera & Collisions (3D only) */}
       {!is2D && (
         <>
+          <div data-section="cam" hidden={tab !== 'juego'}>
           <SectionHeader
-            title="4. Cámara y colisiones"
+            title="Cámara y colisiones"
             open={sec.cam}
             onToggle={() => toggle('cam')}
           />
@@ -2580,6 +2675,53 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
                 )}
               </div>
 
+
+
+              <div className="pt-1">
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">
+                  Colisiones al caminar (todos los objetos)
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onSetAllCollisions(true)}
+                    className={`px-2 py-1 rounded text-[11.5px] border ${
+                      snapshot.totalObjects > 0 &&
+                      snapshot.collisionCount === snapshot.totalObjects
+                        ? 'border-amber-400 bg-amber-50 dark:bg-zinc-800'
+                        : 'border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70'
+                    }`}
+                  >
+                    🧱 Con colisión
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSetAllCollisions(false)}
+                    className={`px-2 py-1 rounded text-[11.5px] border ${
+                      snapshot.totalObjects > 0 && snapshot.collisionCount === 0
+                        ? 'border-amber-400 bg-amber-50 dark:bg-zinc-800'
+                        : 'border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70'
+                    }`}
+                  >
+                    👻 Sin colisión
+                  </button>
+                </div>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
+                  {snapshot.totalObjects
+                    ? `${snapshot.collisionCount} de ${snapshot.totalObjects} con colisión. `
+                    : ''}
+                  Nuevos: {snapshot.colDef ? 'con colisión' : 'sin colisión'}.
+                </p>
+              </div>
+            </div>
+          )}
+
+          </div>
+
+          <div data-section="player" hidden={tab !== 'juego'}>
+          <SectionHeader title="Jugador y progreso" open={sec.player} onToggle={() => toggle('player')} />
+          {sec.player && (
+            <div className="py-2 space-y-2.5">
               {/* Lives (hearts) & Checkpoints config */}
               <div className="pt-1.5 border-t border-zinc-200/70 dark:border-zinc-800/80 space-y-2">
                 <div className="space-y-1">
@@ -2918,7 +3060,15 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
                   )}
                 </div>
 
-                {/* HUD Counters & Visible Variables */}
+              </div>
+            </div>
+          )}
+          </div>
+
+          <div data-section="hud" hidden={tab !== 'juego'}>
+          <SectionHeader title="Contadores, variables y misiones" open={sec.hud} onToggle={() => toggle('hud')} />
+          {sec.hud && (
+            <div className="py-2 space-y-2.5">
                 <div
                   data-testid="play-hud-config-panel"
                   className="pt-1.5 border-t border-zinc-200/70 dark:border-zinc-800/80 space-y-2"
@@ -3443,8 +3593,14 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
                     )}
                   </div>
                 </div>
-              </div>
+            </div>
+          )}
+          </div>
 
+          <div data-section="sound" hidden={tab !== 'juego'}>
+          <SectionHeader title="Sonido" open={sec.sound} onToggle={() => toggle('sound')} />
+          {sec.sound && (
+            <div className="py-2 space-y-2.5">
               <div
                 data-testid="play-sound-config-panel"
                 className="pt-1 border-t border-zinc-200/70 dark:border-zinc-800 space-y-1.5"
@@ -3576,49 +3732,30 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
                   </div>
                 </div>
               </div>
-
-              <div className="pt-1">
-                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mb-1">
-                  Colisiones al caminar (todos los objetos)
-                </div>
-                <div className="grid grid-cols-2 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onSetAllCollisions(true)}
-                    className={`px-2 py-1 rounded text-[11.5px] border ${
-                      snapshot.totalObjects > 0 &&
-                      snapshot.collisionCount === snapshot.totalObjects
-                        ? 'border-amber-400 bg-amber-50 dark:bg-zinc-800'
-                        : 'border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70'
-                    }`}
-                  >
-                    🧱 Con colisión
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onSetAllCollisions(false)}
-                    className={`px-2 py-1 rounded text-[11.5px] border ${
-                      snapshot.totalObjects > 0 && snapshot.collisionCount === 0
-                        ? 'border-amber-400 bg-amber-50 dark:bg-zinc-800'
-                        : 'border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70'
-                    }`}
-                  >
-                    👻 Sin colisión
-                  </button>
-                </div>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1">
-                  {snapshot.totalObjects
-                    ? `${snapshot.collisionCount} de ${snapshot.totalObjects} con colisión. `
-                    : ''}
-                  Nuevos: {snapshot.colDef ? 'con colisión' : 'sin colisión'}.
-                </p>
-              </div>
             </div>
           )}
+          </div>
 
+          <div data-section="logic" hidden={tab !== 'juego'}>
+          <SectionHeader title="Reglas y lógica" open={sec.logic} onToggle={() => toggle('logic')} />
+          {sec.logic && (
+            <div className="py-2 space-y-2.5">
+              <button type="button" data-testid="left-open-logic" onClick={onOpenLogic}
+                className="w-full px-2.5 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:border-violet-400 text-xs font-medium">
+                Editor visual de lógica
+              </button>
+              <button type="button" onClick={onOpenRules}
+                className="w-full px-2.5 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/70 hover:border-violet-400 text-xs font-medium">
+                Reglas globales
+              </button>
+            </div>
+          )}
+          </div>
+
+          <div data-section="light" hidden={tab !== 'escenario'}>
           {/* 5. Environment, Sky, Fog & Sun Configuration (3D only) */}
           <SectionHeader
-            title="5. Ambiente, cielo y sol"
+            title="Ambiente, cielo y sol"
             open={sec.light}
             onToggle={() => toggle('light')}
           />
@@ -4398,12 +4535,14 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
               </label>
             </div>
           )}
+          </div>
         </>
       )}
 
+      <div data-section="view" hidden={tab !== 'construir'}>
       {/* 6. View & Measure */}
       <SectionHeader
-        title={is2D ? '4. Vista, medición y captura' : '6. Vista, medición y captura'}
+        title="Vista, medición y captura"
         open={sec.view}
         onToggle={() => toggle('view')}
       />
@@ -4734,6 +4873,7 @@ export const LeftPanel: React.FC<LeftPanelProps> = ({
           </button>
         </div>
       )}
+      </div>
     </aside>
   );
 };
